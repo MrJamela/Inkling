@@ -1,37 +1,81 @@
 /**
- * The line maths: rounding off a hand-drawn line, thinning it, and cutting out the part the eraser passed over.
+ * The line maths: steadying a hand-drawn line, thinning it, and cutting out the part the eraser passed over.
  * A line is a flat list of coordinates: [x0, y0, x1, y1, ...]. Nothing here touches Foundry.
  */
 
 /** Pieces shorter than this (in scene pixels) are crumbs, and go. */
 const CRUMB = 1;
 
-/** Round off the corners between the mouse's samples: a curve through the midpoints, keeping both ends in place. */
-export function smooth(points, steps = 4) {
-  const n = points.length / 2;
-  if ( n < 3 ) return points.slice();
+/** Steadying walks the line in steps this long, in screen pixels. */
+const STEP = 2;
+
+/** How far a shake is spread out, in screen pixels: higher is smoother, but small handwriting starts to round off. */
+const SOFTNESS = 7;
+
+/** The line walked in even steps, so slow and fast stretches of the hand count the same. */
+function evenly(points, step) {
   const out = [points[0], points[1]];
-  let sx = points[0];
-  let sy = points[1];
-  for ( let i = 1; i < n - 1; i++ ) {
-    const cx = points[2 * i];
-    const cy = points[(2 * i) + 1];
-    const last = i === n - 2;
-    const ex = last ? points[2 * (n - 1)] : (cx + points[2 * (i + 1)]) / 2;
-    const ey = last ? points[(2 * (n - 1)) + 1] : (cy + points[(2 * (i + 1)) + 1]) / 2;
-    for ( let s = 1; s <= steps; s++ ) {
-      const t = s / steps;
-      const u = 1 - t;
-      out.push((u * u * sx) + (2 * u * t * cx) + (t * t * ex), (u * u * sy) + (2 * u * t * cy) + (t * t * ey));
+  let x = points[0];
+  let y = points[1];
+  let need = step;
+  for ( let i = 2; i < points.length; i += 2 ) {
+    let gap = Math.hypot(points[i] - x, points[i + 1] - y);
+    while ( gap >= need ) {
+      x += (points[i] - x) * (need / gap);
+      y += (points[i + 1] - y) * (need / gap);
+      out.push(x, y);
+      gap = Math.hypot(points[i] - x, points[i + 1] - y);
+      need = step;
     }
-    sx = ex;
-    sy = ey;
+    need -= gap;
+    x = points[i];
+    y = points[i + 1];
+  }
+  if ( (x !== out.at(-2)) || (y !== out.at(-1)) ) out.push(x, y);
+  return out;
+}
+
+/** Each point of an evenly walked line becomes a soft average of its neighbours; both ends stay put. */
+function soften(line) {
+  const n = line.length / 2;
+  const reach = Math.ceil((SOFTNESS * 2.5) / STEP);
+  const weights = Array.from({length: reach + 1}, (_, k) => Math.exp(-((k * STEP) ** 2) / (2 * (SOFTNESS ** 2))));
+  const out = new Array(line.length);
+  for ( let i = 0; i < n; i++ ) {
+    const r = Math.min(reach, i, n - 1 - i);
+    let sx = line[2 * i];
+    let sy = line[(2 * i) + 1];
+    let sum = 1;
+    for ( let k = 1; k <= r; k++ ) {
+      const w = weights[k];
+      sx += w * (line[2 * (i - k)] + line[2 * (i + k)]);
+      sy += w * (line[(2 * (i - k)) + 1] + line[(2 * (i + k)) + 1]);
+      sum += 2 * w;
+    }
+    out[2 * i] = sx / sum;
+    out[(2 * i) + 1] = sy / sum;
   }
   return out;
 }
 
+/**
+ * Take the hand's small shakes out of a line. Both ends stay exactly where they were drawn.
+ * Softening alone also shrinks curves, so small handwriting comes out short: what it took away is softened too and put
+ * back, which returns the curves and leaves the shakes out.
+ * @param {number[]} points
+ * @param {number} pixel   One screen pixel, in scene units, when the line was drawn: the shake is the hand's, so it is
+ *                         measured on the screen, not on the map
+ */
+export function steady(points, pixel = 1) {
+  if ( points.length < 6 ) return points.slice();
+  const line = evenly(points, STEP * pixel);
+  const soft = soften(line);
+  const lost = soften(line.map((v, i) => v - soft[i]));
+  return soft.map((v, i) => v + lost[i]);
+}
+
 /** Drop the points that don't change the line's shape by more than the tolerance (Douglas-Peucker). */
-export function simplify(points, tolerance = 0.35) {
+export function simplify(points, tolerance = 0.25) {
   const n = points.length / 2;
   if ( n < 3 ) return points.slice();
   const keep = new Uint8Array(n);

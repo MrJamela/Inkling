@@ -1,5 +1,5 @@
 import {ID, SEND_EVERY, mayDraw, mouse, overlay, paint, positions, send, toScene} from "./common.mjs";
-import {box, length, simplify, smooth} from "./geometry.mjs";
+import {box, length, simplify, steady} from "./geometry.mjs";
 
 /** How far the mouse moves before the next point is taken, in screen pixels. */
 const SPACING = 2;
@@ -15,7 +15,7 @@ function thickness() {
 function show(line) {
   if ( line.points.length < 4 ) return;
   if ( !line.graphics || line.graphics.destroyed ) line.graphics = overlay().addChild(new PIXI.Graphics());
-  paint(line.graphics, [smooth(line.points)], line);
+  paint(line.graphics, [steady(line.points, line.pixel)], line);
 }
 
 /** The saved line is on the map (or the line was abandoned): take the wet one away. */
@@ -44,7 +44,8 @@ export class Pen {
     this.level = canvas.level?.id ?? null;
     this.sort = Math.max(canvas.drawings.getMaxSort() + 1, 0);
     this.id = foundry.utils.randomID();
-    this.line = {user: game.user.id, points: [], width: thickness(), color: game.user.color.css};
+    this.line = {user: game.user.id, points: [], width: thickness(), color: game.user.color.css,
+      pixel: 1 / canvas.stage.scale.x};
     this.sent = 0;
     wet.set(this.id, this.line);
     if ( mouse.overMap ) this.#add(toScene(mouse.x, mouse.y));
@@ -69,16 +70,16 @@ export class Pen {
   #send(end=false) {
     clearTimeout(this.timer);
     this.timer = null;
-    const {points, width, color} = this.line;
-    send("draw", {scene: this.scene.id, level: this.level, id: this.id, width, color, from: this.sent,
+    const {points, width, color, pixel} = this.line;
+    send("draw", {scene: this.scene.id, level: this.level, id: this.id, width, color, pixel, from: this.sent,
       points: points.slice(this.sent), end});
     this.sent = points.length;
   }
 
   async end() {
     this.#send(true);
-    const {points, width, color} = this.line;
-    const line = simplify(smooth(points)).map(v => Math.round(v * 10) / 10);
+    const {points, width, color, pixel} = this.line;
+    const line = simplify(steady(points, pixel), 0.25 * Math.min(1, pixel)).map(v => Math.round(v * 10) / 10);
     if ( (line.length < 4) || (length(line) < 1) ) return dry(this.id);
     const data = {
       ...placed(line),
@@ -121,7 +122,7 @@ export function placed(line) {
 /* -------------------------------------------- */
 
 /** Someone else is drawing. */
-export function onDraw({user, scene, level, id, width, color, from, points, end}) {
+export function onDraw({user, scene, level, id, width, color, pixel, from, points, end}) {
   if ( scene !== canvas.scene?.id ) return;
   if ( level && (level !== canvas.level?.id) ) return;
   if ( !Array.isArray(points) || !points.every(Number.isFinite) ) return;
@@ -129,7 +130,7 @@ export function onDraw({user, scene, level, id, width, color, from, points, end}
   if ( !line ) {
     // Arrived halfway through someone's stroke, or after it was saved: wait for the saved line instead
     if ( from !== 0 ) return;
-    line = {user, points: [], width: Number(width) || 8, color};
+    line = {user, points: [], width: Number(width) || 8, color, pixel: Number(pixel) || 1};
     wet.set(id, line);
   }
   line.points.push(...points);

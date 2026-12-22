@@ -12,6 +12,8 @@ let tool = null;
 function pickUp(Tool) {
   if ( tool ) return true;
   tool = Tool.start();
+  // The mouse button was already down: drop whatever Foundry began with it (its selection box, a token being dragged)
+  if ( tool ) canvas.currentMouseManager?.cancel();
   return true;
 }
 
@@ -44,6 +46,11 @@ Hooks.once("ready", () => {
     trackMouse(event);
     tool?.move(event);
   }, {capture: true, passive: true});
+
+  // While a key is held the mouse button does nothing, so drawing with it down doesn't also select or drag tokens
+  for ( const type of ["pointerdown", "mousedown"] ) window.addEventListener(type, event => {
+    if ( tool && (event.button === 0) && (event.target === canvas.app?.view) ) event.stopImmediatePropagation();
+  }, {capture: true});
 
   // Switching to another window swallows the key's release
   window.addEventListener("blur", () => putDown());
