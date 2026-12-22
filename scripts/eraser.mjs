@@ -1,6 +1,7 @@
-import {SEND_EVERY, isOurs, localPoints, mayDraw, mouse, overlay, paint, positions, scenePoints, send, toScene}
+import {anyPaintLeft, isBrush, paintBrush, rubBrush, rubSteps, savedRubs} from "./brush.mjs";
+import {ID, SEND_EVERY, isOurs, localPoints, mayDraw, mouse, overlay, paint, positions, scenePoints, send, toScene}
   from "./common.mjs";
-import {cut, length} from "./geometry.mjs";
+import {cut, length, simplify} from "./geometry.mjs";
 import {placed} from "./pen.mjs";
 
 /** The eraser's radius on the screen, in pixels: zoom in for finer work, like a paint program. */
@@ -11,6 +12,9 @@ const rubs = new Map();
 
 /** What is left of each line under those erasers, until it is saved: drawing id → lines in scene coordinates */
 const left = new Map();
+
+/** Brush strokes that have been rubbed but not saved yet: their paint is rubbed directly */
+const rubbedPaint = new Set();
 
 /** You rub out your own lines; the GM rubs out anyone's. Locked lines stay. */
 function mayRub(document, {user, level}) {
@@ -39,10 +43,38 @@ function rubbedAlong(document, path) {
   return touched ? lines : null;
 }
 
+/** The steps of a path that pass over a brush stroke, measured from the stroke's own corner like its points. */
+function stepsOver(document, path) {
+  const line = [scenePoints(document)];
+  return path.filter(step => rubbed(line, document, step)).map(step => {
+    const [ax, ay, bx, by] = localPoints(document, [step.ax, step.ay, step.bx, step.by]);
+    return {ax, ay, bx, by, r: step.r};
+  });
+}
+
+/** Steps joined up into as few points as will do, for saving. */
+function joined(steps) {
+  const rubs = [];
+  let last = null;
+  for ( const {ax, ay, bx, by, r} of steps ) {
+    if ( !last || (last.r !== r) || (last.points.at(-2) !== ax) || (last.points.at(-1) !== ay) ) {
+      rubs.push(last = {r, points: [ax, ay]});
+    }
+    if ( (bx !== ax) || (by !== ay) ) last.points.push(bx, by);
+  }
+  const round = v => Math.round(v * 10) / 10;
+  return rubs.map(({r, points}) => ({r: round(r), points: simplify(points, r / 25).map(round)}));
+}
+
 /** Paint one of our lines: whole, or what the erasers have left of it so far. */
 export function paintSaved(drawing) {
   const {document, shape} = drawing;
   if ( !shape || shape.destroyed ) return;
+  if ( isBrush(document) ) {
+    const wet = [];
+    for ( const rub of rubs.values() ) if ( mayRub(document, rub) ) wet.push(...stepsOver(document, rub.path));
+    return paintBrush(drawing, wet);
+  }
   const lines = left.get(document.id)?.map(l => localPoints(document, l)) ?? [document.shape.points];
   paint(shape, lines, {width: document.strokeWidth, color: document.strokeColor});
 }
@@ -50,6 +82,7 @@ export function paintSaved(drawing) {
 /** A saved line changed while somebody is erasing: work out again what is left of it. */
 export function reconsider(drawing) {
   const {document} = drawing;
+  if ( isBrush(document) ) return;
   left.delete(document.id);
   const path = [];
   for ( const rub of rubs.values() ) if ( mayRub(document, rub) ) path.push(...rub.path);
@@ -63,6 +96,13 @@ function apply(rub, step) {
   for ( const drawing of canvas.drawings.placeables ) {
     const {document} = drawing;
     if ( !mayRub(document, rub) ) continue;
+    if ( isBrush(document) ) {
+      const [over] = stepsOver(document, [step]);
+      if ( !over ) continue;
+      rubbedPaint.add(document.id);
+      rubBrush(drawing, over);
+      continue;
+    }
     const lines = rubbed(left.get(document.id) ?? [scenePoints(document)], document, step);
     if ( !lines ) continue;
     left.set(document.id, lines);
@@ -83,6 +123,16 @@ export function forget(id) {
     reconsider(drawing);
     paintSaved(drawing);
   }
+  for ( const documentId of rubbedPaint ) {
+    const drawing = canvas.drawings?.get(documentId);
+    if ( drawing ) paintSaved(drawing);
+  }
+  rubbedPaint.clear();
+}
+
+/** A brush stroke was saved with new rubbing in it. If we didn't watch it happen, paint it now. */
+export function onSaved(document) {
+  if ( isBrush(document) && document.object && !rubbedPaint.has(document.id) ) paintSaved(document.object);
 }
 
 export function forgetAll(userId) {
@@ -156,13 +206,24 @@ export class Eraser {
 
   static #saving = Promise.resolve();
 
-  /** Each line the eraser touched is shortened, split into pieces, or deleted, all in one go. */
+  /**
+   * Each line the eraser touched is shortened, split into pieces, or deleted, all in one go.
+   * A brush stroke stays one stroke, and remembers where it was rubbed.
+   */
   async #save() {
     const updates = [];
     const creations = [];
     const ids = [];
     for ( const document of this.scene.drawings ) {
       if ( !mayRub(document, this.rub) ) continue;
+      if ( isBrush(document) ) {
+        const steps = stepsOver(document, this.rub.path);
+        if ( !steps.length ) continue;
+        const all = [...savedRubs(document), ...joined(steps)];
+        if ( anyPaintLeft(document, rubSteps(all)) ) updates.push({_id: document.id, flags: {[ID]: {rubs: all}}});
+        else ids.push(document.id);
+        continue;
+      }
       const lines = rubbedAlong(document, this.rub.path);
       if ( !lines ) continue;
       if ( !lines.length ) {
@@ -201,4 +262,26 @@ export function onRub({user, scene, level, id, path}) {
 /** Someone else's erasing is saved. */
 export function onRubbed({id}) {
   forget(id);
+}
+
+/* -------------------------------------------- */
+
+/** Clear All: every line for the GM, your own for a player. Drawings made with Foundry's own tools stay. */
+export async function clearAll() {
+  if ( !canvas.ready ) return;
+  const scene = canvas.scene;
+  const who = {user: game.user.id, level: canvas.level?.id ?? null};
+  const mine = () => scene.drawings.filter(d => mayRub(d, who)).map(d => d.id);
+  if ( !mine().length ) return void ui.notifications.info("There are no lines to clear.");
+  const where = scene.levels.size > 1 ? "level" : "scene";
+  const yes = await foundry.applications.api.DialogV2.confirm({
+    window: {title: "Clear All"},
+    content: `<p>${game.user.isGM ? "Clear everyone's lines" : "Clear all your lines"} from this ${where}?</p>`,
+    yes: {label: "Clear All"},
+    no: {label: "Cancel"},
+    rejectClose: false
+  });
+  if ( yes !== true ) return;
+  const ids = mine();
+  if ( ids.length ) await scene.deleteEmbeddedDocuments("Drawing", ids);
 }

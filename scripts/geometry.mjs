@@ -13,7 +13,7 @@ const STEP = 2;
 const SOFTNESS = 7;
 
 /** The line walked in even steps, so slow and fast stretches of the hand count the same. */
-function evenly(points, step) {
+export function evenly(points, step) {
   const out = [points[0], points[1]];
   let x = points[0];
   let y = points[1];
@@ -244,4 +244,49 @@ export function cut(lines, {ax, ay, bx, by, r}) {
     out.push(...pieces);
   }
   return touched ? out : null;
+}
+
+/* -------------------------------------------- */
+
+/** Brush stamps sit this close together, as a part of the brush's width. */
+const STAMP = 1 / 20;
+
+/** The brush starts to lift this many brush widths before the end of the stroke. */
+const LIFT = 4;
+
+/**
+ * Where the brush's picture is stamped along a stroke. It lands narrow, swells to its full width, and lifts off at the
+ * end: narrower, and drier.
+ * @param {number[]} line
+ * @param {number} width
+ * @param {number} [pixel]   While drawing: one screen pixel in scene units
+ * @returns {{stamps: {x: number, y: number, size: number, angle: number, alpha: number}[], sure: number}}
+ *   `sure` is how many stamps can no longer change however the stroke goes on
+ */
+export function brushStamps(line, width, pixel = 1) {
+  const step = width * STAMP;
+  const at = evenly(line, step);
+  // The last point is the odd bit left over after the even steps
+  const n = Math.max(1, (at.length / 2) - 1);
+  const whole = n * step;
+  const lift = Math.min(LIFT * width, whole * 0.45);
+  const look = 6;
+  const stamps = [];
+  for ( let i = 0; i < n; i++ ) {
+    const a = Math.max(0, i - look);
+    const b = Math.min(n, i + look);
+    const along = i * step;
+    const landing = Math.min(1, 0.35 + (0.65 * (along / width)));
+    const lifting = lift ? Math.min(1, (whole - along) / lift) : 1;
+    stamps.push({
+      x: at[2 * i],
+      y: at[(2 * i) + 1],
+      angle: Math.atan2(at[(2 * b) + 1] - at[(2 * a) + 1], at[2 * b] - at[2 * a]),
+      size: width * landing * (0.45 + (0.55 * lifting)),
+      alpha: 0.55 * (0.12 + (0.88 * lifting))
+    });
+  }
+  // The steadying still moves the last stretch, twice its reach back from the mouse
+  const unsettled = Math.max(LIFT * width, SOFTNESS * 5 * pixel) + (look * step) + (2 * STEP * pixel);
+  return {stamps, sure: Math.max(0, Math.min(n, Math.floor((whole - unsettled) / step)))};
 }

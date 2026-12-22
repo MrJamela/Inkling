@@ -1,8 +1,8 @@
 {
   "id": "my-quickdraw",
   "title": "My Quickdraw",
-  "description": "Hold V and move the mouse to draw on the map. Hold G to rub out. Lines stay with the scene until they are rubbed out. Both keys can be changed in Configure Controls.",
-  "version": "0.1.1",
+  "description": "Hold V and move the mouse to draw on the map, or H to paint with a brush. Hold G to rub out. Shift+G clears all. Lines stay with the scene until they are rubbed out. The keys can be changed in Configure Controls.",
+  "version": "0.2.0",
   "authors": [{ "name": "MrJamela" }],
   "compatibility": { "minimum": "14", "verified": "14.371" },
   "socket": true,
