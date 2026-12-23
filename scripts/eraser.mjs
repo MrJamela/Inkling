@@ -193,6 +193,14 @@ export class Eraser {
     this.unsent = [];
   }
 
+  /** It was a palm, not a pen: put back what it rubbed, on everyone's screen. */
+  abandon() {
+    clearTimeout(this.timer);
+    hideRing();
+    forget(this.id);
+    send("rubbed", {scene: this.rub.scene, id: this.id});
+  }
+
   async end() {
     this.#send();
     hideRing();

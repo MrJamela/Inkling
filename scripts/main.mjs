@@ -7,19 +7,20 @@ import {ID, SOCKET, isOurs, mouse, trackMouse} from "./common.mjs";
 import {scrapPaint} from "./brush.mjs";
 import {addButton, closeColors, registerColor, showColor} from "./color.mjs";
 import {addMode, borrow, keepMode, modeTool, restoreMode, showMode} from "./mode.mjs";
+import {isPalm, landed, lifted, lookForPen, wasPalm} from "./palm.mjs";
 import {Brush, Pen, dry, dryAll, onDraw} from "./pen.mjs";
 import {Eraser, clearAll, forgetAll, onRub, onRubbed, onSaved, paintSaved, reconsider} from "./eraser.mjs";
 
 /** The pen, the brush or the eraser at work, while its key or the mouse button is down. */
 let tool = null;
 
-/** Is it the mouse button that is holding it down, in drawing mode? */
-let byMouse = false;
+/** In drawing mode, the mouse, pen or finger that is holding it down: {id, type}. Only that one draws. Null for a key. */
+let holder = null;
 
-function pickUp(Tool, click = false) {
+function pickUp(Tool, by = null) {
   if ( tool ) return true;
-  tool = Tool.start({click});
-  byMouse = click;
+  tool = Tool.start({click: !!by});
+  holder = by;
   // The mouse button was already down: drop whatever Foundry began with it (its selection box, a token being dragged)
   if ( tool ) canvas.currentMouseManager?.cancel();
   closeColors();
@@ -29,10 +30,18 @@ function pickUp(Tool, click = false) {
 
 function putDown(Tool) {
   // Letting go of a key doesn't end what the mouse button is drawing
-  if ( Tool && (byMouse || (tool?.constructor !== Tool)) ) return;
+  if ( Tool && (holder || (tool?.constructor !== Tool)) ) return;
   const done = tool;
   tool = null;
   done?.end();
+  borrow(null);
+}
+
+/** What was being drawn shouldn't have been: leave nothing of it. */
+function giveUp() {
+  const done = tool;
+  tool = null;
+  done?.abandon();
   borrow(null);
 }
 
@@ -88,11 +97,16 @@ Hooks.on("getSceneControlButtons", addMode);
 Hooks.once("ready", () => {
   showColor();
   window.addEventListener("pointermove", event => {
+    lookForPen(event);
+    if ( isPalm(event) ) return event.stopImmediatePropagation();
+    // A second finger, while the first one draws
+    if ( tool && holder && (event.pointerId !== holder.id) ) return;
     trackMouse(event);
     // The button came up somewhere we couldn't see. Only a real mouse can say so: Foundry sends itself a move, with no
     // button down, whenever something on the map changes, and that mustn't cut a line short
-    if ( tool && byMouse && event.isTrusted && !(event.buttons & 1) ) putDown();
-    tool?.move(event);
+    const down = event.buttons & 1;
+    if ( tool && holder && event.isTrusted && !down ) putDown();
+    if ( !holder || down ) tool?.move(event);
     if ( modeTool() ) showMode();
   }, {capture: true, passive: true});
 
@@ -104,14 +118,26 @@ Hooks.once("ready", () => {
 
   // In drawing mode the mouse button draws. Ctrl+click is a Mac's right click, so that stays Foundry's.
   window.addEventListener("pointerdown", event => {
-    if ( (event.button !== 0) || event.ctrlKey || tool || (event.target !== canvas.app?.view) ) return;
+    lookForPen(event);
+    const onMap = event.target === canvas.app?.view;
+    // The palm often lands just before the pen does
+    if ( onMap && tool && (event.pointerType === "pen") && (holder?.type === "touch") ) {
+      wasPalm(holder.id);
+      giveUp();
+    }
+    if ( onMap && (tool || (canvas.ready && modeTool())) && landed(event) ) return event.stopImmediatePropagation();
+    if ( (event.button !== 0) || event.ctrlKey || tool || !onMap ) return;
     const Tool = canvas.ready ? modeTool() : null;
     if ( !Tool ) return;
     trackMouse(event);
-    pickUp(Tool, true);
+    pickUp(Tool, {id: event.pointerId, type: event.pointerType});
   }, {capture: true});
   for ( const type of ["pointerup", "pointercancel"] ) window.addEventListener(type, event => {
-    if ( tool && byMouse && ((event.button === 0) || (type === "pointercancel")) ) putDown();
+    if ( isPalm(event) ) {
+      lifted(event);
+      return event.stopImmediatePropagation();
+    }
+    if ( tool && (event.pointerId === holder?.id) && ((event.button === 0) || (type === "pointercancel")) ) putDown();
   }, {capture: true});
 
   // While a tool is at work Foundry doesn't hear the mouse button, so drawing doesn't also select or drag tokens
@@ -126,6 +152,7 @@ Hooks.once("ready", () => {
     if ( !canvas.ready ) return;
     switch ( message?.type ) {
       case "draw": return onDraw(message);
+      case "drop": return dry(message.id);
       case "rub": return onRub(message);
       case "rubbed": return onRubbed(message);
     }

@@ -122,6 +122,13 @@ export class Pen {
     this.sent = points.length;
   }
 
+  /** It was a palm, not a pen: take the line away, on everyone's screen. */
+  abandon() {
+    clearTimeout(this.timer);
+    dry(this.id);
+    send("drop", {scene: this.scene.id, id: this.id});
+  }
+
   async end() {
     const p = this.line.points;
     if ( this.click && (p.length === 2) ) {
