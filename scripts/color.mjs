@@ -54,15 +54,20 @@ export function addButton(controls) {
   for ( const name of ["tokens", "drawings"] ) {
     const tools = controls[name]?.tools;
     if ( !tools ) continue;
-    tools[TOOL] = {
-      name: TOOL,
-      order: Math.max(0, ...Object.values(tools).map(t => t.order ?? 0)) + 1,
-      title: "Drawing Color and Thickness",
-      icon: "fa-solid fa-palette",
-      button: true,
-      onChange: toggle
-    };
+    tools[TOOL] = colorButton(tools);
   }
+}
+
+/** The palette button, to go after the tools given. */
+export function colorButton(tools) {
+  return {
+    name: TOOL,
+    order: Math.max(0, ...Object.values(tools).map(t => t.order ?? 0)) + 1,
+    title: "Drawing Color and Thickness",
+    icon: "fa-solid fa-palette",
+    button: true,
+    onChange: toggle
+  };
 }
 
 /* -------------------------------------------- */

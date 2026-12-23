@@ -150,3 +150,8 @@
   outline: 2px solid #ffd54a;
   outline-offset: 2px;
 }
+
+/* Drawing mode: the ring takes the place of the arrow over the map */
+body.my-quickdraw-mode #board {
+  cursor: none !important;
+}

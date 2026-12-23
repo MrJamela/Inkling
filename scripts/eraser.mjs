@@ -1,9 +1,10 @@
 import {anyPaintLeft, isBrush, paintBrush, rubBrush, rubSteps, savedRubs} from "./brush.mjs";
-import {ID, SEND_EVERY, isOurs, localPoints, mayDraw, mouse, overlay, paint, positions, scenePoints, send, toScene}
+import {ID, SEND_EVERY, isOurs, localPoints, mayDraw, mouse, paint, positions, scenePoints, send, toScene}
   from "./common.mjs";
 import {inkThickness} from "./color.mjs";
 import {cut, length, simplify} from "./geometry.mjs";
 import {placed} from "./pen.mjs";
+import {hideRing, showRing} from "./ring.mjs";
 
 /**
  * The eraser's usual radius on the screen, in pixels: zoom in for finer work, like a paint program.
@@ -145,8 +146,12 @@ export function forgetAll(userId) {
 
 /* -------------------------------------------- */
 
-/** One pass of the eraser, from the key going down to the key coming up. */
+/** One pass of the eraser, from the key (or the mouse button) going down to it coming up. */
 export class Eraser {
+  static radius() {
+    return (RADIUS * inkThickness()) / canvas.stage.scale.x;
+  }
+
   static start() {
     return mayDraw() ? new Eraser() : null;
   }
@@ -157,24 +162,18 @@ export class Eraser {
     this.rub = {user: game.user.id, scene: canvas.scene.id, level: canvas.level?.id ?? null, path: []};
     this.unsent = [];
     this.at = null;
-    this.ring = overlay().addChild(new PIXI.Graphics());
     rubs.set(this.id, this.rub);
     if ( mouse.overMap ) this.#to(toScene(mouse.x, mouse.y));
   }
 
   #to({x, y}) {
-    const r = (RADIUS * inkThickness()) / canvas.stage.scale.x;
+    const r = Eraser.radius();
     const from = this.at ?? {x, y};
     const step = {ax: from.x, ay: from.y, bx: x, by: y, r};
     this.at = {x, y};
     apply(this.rub, step);
     this.unsent.push(step);
-    // A white ring edged in black shows on any map
-    const px = 1 / canvas.stage.scale.x;
-    if ( this.ring.destroyed ) return;
-    this.ring.clear();
-    this.ring.lineStyle({width: 4 * px, color: 0x000000, alpha: 0.6}).drawCircle(x, y, r);
-    this.ring.lineStyle({width: 2 * px, color: 0xFFFFFF, alpha: 1}).drawCircle(x, y, r);
+    showRing(this.at, r);
   }
 
   move(event) {
@@ -194,7 +193,7 @@ export class Eraser {
 
   async end() {
     this.#send();
-    if ( !this.ring.destroyed ) this.ring.destroy();
+    hideRing();
     // One save at a time, so a second quick pass starts from the result of the first
     const saving = Eraser.#saving.then(() => this.#save());
     Eraser.#saving = saving.catch(() => {});

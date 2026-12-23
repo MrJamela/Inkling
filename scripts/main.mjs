@@ -1,30 +1,39 @@
 /**
  * Inkling: hold a key and move the mouse to draw on the map; hold another to paint, another to rub out.
+ * Or switch on drawing mode in the toolbar, and draw with the mouse button.
  * Lines are ordinary Foundry drawings, so they stay with the scene (and survive this module being switched off).
  */
-import {ID, SOCKET, isOurs, trackMouse} from "./common.mjs";
+import {ID, SOCKET, isOurs, mouse, trackMouse} from "./common.mjs";
 import {scrapPaint} from "./brush.mjs";
 import {addButton, closeColors, registerColor, showColor} from "./color.mjs";
+import {addMode, borrow, keepMode, modeTool, restoreMode, showMode} from "./mode.mjs";
 import {Brush, Pen, dry, dryAll, onDraw} from "./pen.mjs";
 import {Eraser, clearAll, forgetAll, onRub, onRubbed, onSaved, paintSaved, reconsider} from "./eraser.mjs";
 
-/** The pen, the brush or the eraser in hand, while its key is down. */
+/** The pen, the brush or the eraser at work, while its key or the mouse button is down. */
 let tool = null;
 
-function pickUp(Tool) {
+/** Is it the mouse button that is holding it down, in drawing mode? */
+let byMouse = false;
+
+function pickUp(Tool, click = false) {
   if ( tool ) return true;
-  tool = Tool.start();
+  tool = Tool.start({click});
+  byMouse = click;
   // The mouse button was already down: drop whatever Foundry began with it (its selection box, a token being dragged)
   if ( tool ) canvas.currentMouseManager?.cancel();
   closeColors();
+  if ( tool ) borrow(Tool);
   return true;
 }
 
 function putDown(Tool) {
-  if ( Tool && (tool?.constructor !== Tool) ) return;
+  // Letting go of a key doesn't end what the mouse button is drawing
+  if ( Tool && (byMouse || (tool?.constructor !== Tool)) ) return;
   const done = tool;
   tool = null;
   done?.end();
+  borrow(null);
 }
 
 Hooks.once("init", () => {
@@ -59,18 +68,52 @@ Hooks.once("init", () => {
       return true;
     }
   });
+  game.keybindings.register(ID, "undo", {
+    name: "Undo",
+    hint: "In Inkling's drawing mode, undo your last line instead of the last token move.",
+    editable: [{key: "KeyZ", modifiers: ["Control"]}],
+    precedence: CONST.KEYBINDING_PRECEDENCE.PRIORITY,
+    onDown: () => {
+      if ( !modeTool() ) return false;
+      if ( !tool ) canvas.drawings.undoHistory();
+      return true;
+    }
+  });
 });
 
 Hooks.on("getSceneControlButtons", addButton);
+
+Hooks.on("getSceneControlButtons", addMode);
 
 Hooks.once("ready", () => {
   showColor();
   window.addEventListener("pointermove", event => {
     trackMouse(event);
+    // The button came up somewhere we couldn't see
+    if ( tool && byMouse && !(event.buttons & 1) ) putDown();
     tool?.move(event);
+    if ( modeTool() ) showMode();
   }, {capture: true, passive: true});
 
-  // While a key is held the mouse button does nothing, so drawing with it down doesn't also select or drag tokens
+  // The mouse left the window: don't leave its ring behind
+  document.documentElement.addEventListener("pointerleave", () => {
+    mouse.overMap = false;
+    if ( !tool ) showMode();
+  });
+
+  // In drawing mode the mouse button draws. Ctrl+click is a Mac's right click, so that stays Foundry's.
+  window.addEventListener("pointerdown", event => {
+    if ( (event.button !== 0) || event.ctrlKey || tool || (event.target !== canvas.app?.view) ) return;
+    const Tool = canvas.ready ? modeTool() : null;
+    if ( !Tool ) return;
+    trackMouse(event);
+    pickUp(Tool, true);
+  }, {capture: true});
+  for ( const type of ["pointerup", "pointercancel"] ) window.addEventListener(type, event => {
+    if ( tool && byMouse && ((event.button === 0) || (type === "pointercancel")) ) putDown();
+  }, {capture: true});
+
+  // While a tool is at work Foundry doesn't hear the mouse button, so drawing doesn't also select or drag tokens
   for ( const type of ["pointerdown", "mousedown"] ) window.addEventListener(type, event => {
     if ( tool && (event.button === 0) && (event.target === canvas.app?.view) ) event.stopImmediatePropagation();
   }, {capture: true});
@@ -105,6 +148,13 @@ Hooks.on("updateDrawing", (document, changed) => {
 
 Hooks.on("destroyDrawing", scrapPaint);
 
+/** Zooming changes the size of the ring. */
+Hooks.on("canvasPan", () => {
+  if ( modeTool() ) showMode();
+});
+
+Hooks.on("canvasReady", restoreMode);
+
 /** Your own Foundry color can be changed while you play. */
 Hooks.on("updateUser", user => {
   if ( user.isSelf ) showColor();
@@ -112,6 +162,7 @@ Hooks.on("updateUser", user => {
 
 Hooks.on("canvasTearDown", () => {
   closeColors();
+  keepMode();
   putDown();
   dryAll();
   forgetAll();

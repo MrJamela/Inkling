@@ -1,7 +1,7 @@
 import {ID, SEND_EVERY, mayDraw, mouse, overlay, paint, positions, send, toScene} from "./common.mjs";
 import {WetPaint} from "./brush.mjs";
 import {inkColor, inkThickness} from "./color.mjs";
-import {box, length, simplify, steady} from "./geometry.mjs";
+import {DOT, box, length, simplify, steady} from "./geometry.mjs";
 
 /** How far the mouse moves before the next point is taken, in screen pixels. */
 const SPACING = 2;
@@ -43,11 +43,17 @@ export function dryAll(userId) {
 export class Pen {
   static brush = false;
 
-  static start() {
-    return mayDraw() ? new this() : null;
+  static start(options) {
+    return mayDraw() ? new this(options) : null;
   }
 
-  constructor() {
+  static radius() {
+    return thickness(this.brush) / 2;
+  }
+
+  /** @param {boolean} [click]   Drawn with the mouse button: a click without a move leaves a dot */
+  constructor({click = false} = {}) {
+    this.click = click;
     this.scene = canvas.scene;
     this.level = canvas.level?.id ?? null;
     this.sort = Math.max(canvas.drawings.getMaxSort() + 1, 0);
@@ -86,6 +92,11 @@ export class Pen {
   }
 
   async end() {
+    const p = this.line.points;
+    if ( this.click && (p.length === 2) ) {
+      p.push(p[0] + DOT, p[1]);
+      show(this.line);
+    }
     this.#send(true);
     const {points, brush, width, color, pixel} = this.line;
     const line = simplify(steady(points, pixel), 0.25 * Math.min(1, pixel)).map(v => Math.round(v * 10) / 10);

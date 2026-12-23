@@ -248,6 +248,9 @@ export function cut(lines, {ax, ay, bx, by, r}) {
 
 /* -------------------------------------------- */
 
+/** A dot is saved as a line this long, in scene units. */
+export const DOT = 1.2;
+
 /** How many brush stamps fit in the brush's own width: more for a wide brush, or its bristles show as dots. */
 const STAMPS = 20;
 const MOST_STAMPS = 80;
@@ -265,6 +268,11 @@ const LIFT = 4;
  *   `sure` is how many stamps can no longer change however the stroke goes on
  */
 export function brushStamps(line, width, pixel = 1) {
+  // A click: the brush pressed down and turned on the spot, for a round dab
+  if ( (line.length === 4) && (length(line) < DOT * 1.1) ) {
+    const stamps = Array.from({length: 9}, (_, i) => ({x: line[0], y: line[1], angle: i * Math.PI / 9, size: width, alpha: 0.55}));
+    return {stamps, sure: 0};
+  }
   const dense = Math.min(MOST_STAMPS, Math.max(STAMPS, Math.round(width / 2)));
   const step = width / dense;
   const at = evenly(line, step);
