@@ -4,7 +4,7 @@
  * Everything is worked out from the start of the stroke forward, never from its end, so paint that is down stays as it
  * is while the stroke goes on. Only the last stretch, laid when the hand lifts, knows that it is the end.
  */
-import {DOT, evenly, length} from "./geometry.mjs";
+import {DOT, evenly, length, swell} from "./geometry.mjs";
 
 /**
  * wide: its width, against the paintbrush's usual one
@@ -12,15 +12,19 @@ import {DOT, evenly, length} from "./geometry.mjs";
  * flow: how much paint each press leaves; opacity: how thick the whole stroke can get
  * paper, grain: which paper shows through, and how much
  * rim: how much paler the middle is than the edge
+ * give: how far its width follows a pen's pressure; fade: whether a light touch also leaves less paint
  */
 export const BRUSHES = {
-  soft: {title: "Soft Round", tip: "soft", wide: 1.15, step: 0.06, flow: 0.2, opacity: 0.95},
-  ink: {title: "Ink", tip: "hard", wide: 0.6, step: 0.04, flow: 1, opacity: 1},
-  dry: {title: "Dry Brush", ribbon: true, tip: "chalk", wide: 1, step: 0.06, opacity: 1, paper: "rough", grain: 0.55},
-  chalk: {title: "Chalk", tip: "chalk", wide: 0.85, step: 0.1, flow: 0.5, opacity: 1, paper: "rough", grain: 0.95},
+  soft: {title: "Soft Round", tip: "soft", wide: 1.15, step: 0.06, flow: 0.2, opacity: 0.95, give: 0.5, fade: true},
+  ink: {title: "Ink", tip: "hard", wide: 0.6, step: 0.04, flow: 1, opacity: 1, give: 1},
+  dry: {title: "Dry Brush", ribbon: true, tip: "chalk", wide: 1, step: 0.06, opacity: 1, paper: "rough", grain: 0.55,
+    give: 0.5, fade: true},
+  chalk: {title: "Chalk", tip: "chalk", wide: 0.85, step: 0.1, flow: 0.5, opacity: 1, paper: "rough", grain: 0.95,
+    give: 0.4, fade: true},
   watercolor: {title: "Watercolor", tip: "wet", wide: 1.05, step: 0.04, flow: 1, opacity: 0.8, paper: "cloud", grain: 0.4,
-    rim: 0.42},
-  marker: {title: "Marker", tip: "chisel", wide: 0.95, step: 0.03, flow: 1, opacity: 0.62, paper: "light", grain: 0.15}
+    rim: 0.42, give: 0.75},
+  marker: {title: "Marker", tip: "chisel", wide: 0.95, step: 0.03, flow: 1, opacity: 0.62, paper: "light", grain: 0.15,
+    give: 0.4}
 };
 
 /** The first paintbrush. No longer on offer, but strokes painted with it keep their look. */
@@ -81,11 +85,16 @@ export function presses(kind, line, {width, seed, tail = 0, going = false}) {
   if ( kind === "bristle" ) return bristlePresses(line, width);
   const look = brushLook(kind);
   const angle = i => look.tip === "chalk" ? chance(seed, i) * Math.PI * 2 : 0;
+  // How much paint a press leaves. Presses pile up, so a light touch has to leave very little to stay faint
+  const load = (press = 1) => {
+    const flow = look.flow ?? 0.8;
+    return look.fade ? Math.min(1, flow * (press < 1 ? press ** 1.4 : press)) : flow;
+  };
   if ( isDot(line) ) {
     if ( going ) return [];
     const times = {soft: 8, chalk: 3}[look.tip] ?? 1;
     return Array.from({length: times}, (_, i) =>
-      ({x: line[0], y: line[1], size: width, angle: angle(i), alpha: look.flow ?? 0.8}));
+      ({x: line[0], y: line[1], size: width * swell(line.press?.[0], look.give), angle: angle(i), alpha: load(line.press?.[0])}));
   }
   const step = Math.max(0.6, width * look.step);
   const {at, way, count} = steps(line, step, going);
@@ -94,6 +103,8 @@ export function presses(kind, line, {width, seed, tail = 0, going = false}) {
   let thick = 0.5;
   for ( let i = 0; i < count; i++ ) {
     const along = i * step;
+    const press = at.press?.[i];
+    const swollen = swell(press, look.give);
     let size = width;
     if ( kind === "ink" ) {
       // A nib: thick one way, thin the other. It lands on its point, and leaves on it
@@ -101,14 +112,16 @@ export function presses(kind, line, {width, seed, tail = 0, going = false}) {
       thick += ((0.25 + (0.75 * slope)) - thick) * Math.min(1, look.step * 3);
       const landing = Math.min(1, 0.15 + (along / (width * 1.3)));
       const lifting = !going && tail && (along > lifts) ? Math.max(0.08, 1 - ((along - lifts) / tail)) : 1;
-      size *= thick * landing * lifting;
+      // The hand's own lift and the pen's: whichever is finer
+      size *= thick * Math.min(landing * lifting, swollen, 1) * Math.max(1, swollen);
     }
+    else size *= swollen;
     // Watercolor creeps out a little unevenly
-    else if ( kind === "watercolor" ) {
+    if ( kind === "watercolor" ) {
       const w = along / width;
       size *= 0.95 + (0.05 * (Math.sin((w * 1.45) + (seed % 7)) + Math.sin((w * 3.4) + 1)));
     }
-    out.push({x: at[2 * i], y: at[(2 * i) + 1], size, angle: angle(i), alpha: look.flow});
+    out.push({x: at[2 * i], y: at[(2 * i) + 1], size, angle: angle(i), alpha: load(press)});
   }
   return out;
 }
@@ -125,12 +138,15 @@ export function ribbon(line, {width, tail = 0, going = false}) {
   for ( let i = 0; i < count; i++ ) {
     const along = i * step;
     const w = along / width;
-    const half = (width / 2) * Math.min(1, 0.7 + (0.5 * w));
+    const press = at.press?.[i] ?? 1;
+    const half = (width / 2) * Math.min(1, 0.7 + (0.5 * w)) * swell(press, BRUSHES.dry.give);
     const a = way(i);
     const x = at[2 * i];
     const y = at[(2 * i) + 1];
     let wet = 1 - (0.5 * (1 - Math.exp(-w / 14)));
     if ( !going && tail && (along > lifts) ) wet -= 0.4 * ((along - lifts) / tail);
+    // A light touch only catches the tops of the paper; leaning in presses the paint out
+    wet += (press - 1) * (press < 1 ? 0.45 : 0.2);
     out.push({x, y, dx: -Math.sin(a) * half, dy: Math.cos(a) * half, along: w, wet});
   }
   return out;

@@ -1,9 +1,10 @@
 import {anyPaintLeft, isBrush, paintBrush, rubBrush, rubSteps, savedRubs} from "./brush.mjs";
-import {ID, SEND_EVERY, isOurs, localPoints, mayDraw, mouse, paint, positions, scenePoints, send, toScene}
+import {ID, SEND_EVERY, isOurs, localPoints, mayDraw, mouse, ownPoints, paint, positions, scenePoints, send, toScene}
   from "./common.mjs";
 import {inkThickness} from "./color.mjs";
 import {cut, length, simplify} from "./geometry.mjs";
 import {placed} from "./pen.mjs";
+import {brushLook} from "./strokes.mjs";
 import {hideRing, showRing} from "./ring.mjs";
 
 /**
@@ -31,7 +32,8 @@ function mayRub(document, {user, level}) {
 
 /** The eraser plus half the pen's thickness: any ink it touches goes, right up to its edge. */
 function rubbed(lines, document, rub) {
-  return cut(lines, {...rub, r: rub.r + (document.strokeWidth / 2)});
+  const {brush} = document.flags[ID];
+  return cut(lines, {...rub, half: document.strokeWidth / 2, give: brush ? brushLook(brush).give : 1});
 }
 
 /** What a line looks like once a whole path has been rubbed over it, or null if the path missed it. */
@@ -80,7 +82,7 @@ export function paintSaved(drawing) {
     for ( const rub of rubs.values() ) if ( mayRub(document, rub) ) wet.push(...stepsOver(document, rub.path));
     return paintBrush(drawing, wet);
   }
-  const lines = left.get(document.id)?.map(l => localPoints(document, l)) ?? [document.shape.points];
+  const lines = left.get(document.id)?.map(l => localPoints(document, l)) ?? [ownPoints(document)];
   paint(shape, lines, {width: document.strokeWidth, color: document.strokeColor});
 }
 
@@ -233,12 +235,13 @@ export class Eraser {
         ids.push(document.id);
         continue;
       }
-      const [longest, ...rest] = lines.sort((a, b) => length(b) - length(a)).map(placed);
+      const [longest, ...rest] = lines.sort((a, b) => length(b) - length(a))
+        .map(line => ({...placed(line), ...(line.press ? {flags: {[ID]: {press: line.press}}} : {})}));
       updates.push({_id: document.id, ...longest});
       for ( const piece of rest ) {
         const data = document.toObject();
         delete data._id;
-        creations.push({...data, ...piece});
+        creations.push({...data, ...piece, flags: foundry.utils.mergeObject(data.flags, piece.flags ?? {})});
       }
     }
     const batch = [];

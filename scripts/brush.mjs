@@ -2,7 +2,7 @@
  * The image paintbrushes: pictures pressed along a stroke, into real pixels.
  * What is saved is the stroke and where it was rubbed; every screen paints the same picture from that.
  */
-import {ID} from "./common.mjs";
+import {ID, ownPoints} from "./common.mjs";
 import {length} from "./geometry.mjs";
 import {SLANT, brushLook, isDot, presses, ribbon, samples, seedOf} from "./strokes.mjs";
 import {paperOf, streaksOf, tip} from "./tips.mjs";
@@ -336,7 +336,7 @@ export function paintBrush(drawing, wetSteps = []) {
   paints.get(drawing)?.destroy();
   const paint = shape.addChild(new Paint({brush, color: String(document.strokeColor), id: line, from}));
   paints.set(drawing, paint);
-  paint.stroke(document.shape.points, {width: document.strokeWidth, tail});
+  paint.stroke(ownPoints(document), {width: document.strokeWidth, tail});
   for ( const step of rubSteps(savedRubs(document)) ) paint.rub(step);
   for ( const step of wetSteps ) paint.rub(step);
 }
@@ -362,7 +362,7 @@ export function anyPaintLeft(document, steps) {
     const t = l ? Math.clamp((((x - ax) * dx) + ((y - ay) * dy)) / l, 0, 1) : 0;
     return Math.hypot(x - ax - (t * dx), y - ay - (t * dy)) < r * 0.95;
   });
-  return samples(brush, document.shape.points, {width: document.strokeWidth, tail, seed: seedOf(line)})
+  return samples(brush, ownPoints(document), {width: document.strokeWidth, tail, seed: seedOf(line)})
     .some(([x, y]) => !under(x, y));
 }
 

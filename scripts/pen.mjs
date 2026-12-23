@@ -1,11 +1,14 @@
-import {ID, SEND_EVERY, mayDraw, mouse, overlay, paint, positions, send, toScene} from "./common.mjs";
+import {ID, SEND_EVERY, mayDraw, mouse, overlay, paint, paintPressed, positions, send, toScene} from "./common.mjs";
 import {Paint} from "./brush.mjs";
 import {inkBrush, inkColor, inkThickness} from "./color.mjs";
-import {DOT, box, length, simplify, steady} from "./geometry.mjs";
+import {DOT, box, length, simplify, start, steady} from "./geometry.mjs";
 import {BRUSHES, brushLook} from "./strokes.mjs";
 
 /** How far the mouse moves before the next point is taken, in screen pixels. */
 const SPACING = 2;
+
+/** A dot is at least this heavy, however quick the tap: the dot on an i has to show. */
+const TAP = 0.7;
 
 /** Lines being drawn right now, by anyone, that aren't saved yet: id → {id, graphics, points, user, ...} */
 const wet = new Map();
@@ -26,12 +29,18 @@ function show(line, done = false) {
     line.graphics = overlay().addChild(line.brush ? new Paint(line) : new PIXI.Graphics());
   }
   const {line: whole, laid} = steady(line.points, line.pixel);
-  const shown = whole.slice(0, laid);
+  const shown = start(whole, laid);
   if ( line.brush ) {
     if ( done ) line.graphics.stroke(whole, {width: line.width, tail: length(whole) - length(shown)});
     else line.graphics.stroke(shown, {width: line.width, going: true});
   }
-  else if ( done || (laid >= 4) ) paint(line.graphics, [done ? whole : shown], line);
+  else if ( done || (laid >= 4) ) {
+    const now = done ? whole : shown;
+    // What is down with pressure stays down, and only the new length is added
+    if ( now.press && line.reached ) paintPressed(line.graphics, now, line, line.reached);
+    else paint(line.graphics, [now], line);
+    if ( now.press ) line.reached = (now.length / 2) - 1;
+  }
 }
 
 /** The saved line is on the map (or the line was abandoned): take the wet one away. */
@@ -76,16 +85,23 @@ export class Pen {
       pixel: 1 / canvas.stage.scale.x};
     this.sent = 0;
     wet.set(this.id, this.line);
-    if ( mouse.overMap ) this.#add(toScene(mouse.x, mouse.y));
+    if ( mouse.overMap ) this.#add({...toScene(mouse.x, mouse.y), press: mouse.press});
   }
 
-  #add({x, y}) {
+  #add({x, y, press}) {
     const {points} = this.line;
+    // The first touch of a pen that feels pressure: anything before it was ordinary
+    if ( press !== null ) points.press ??= new Array(points.length / 2).fill(1);
     if ( points.length ) {
       const gap = Math.hypot(x - points.at(-2), y - points.at(-1)) * canvas.stage.scale.x;
-      if ( gap < SPACING ) return;
+      if ( gap < SPACING ) {
+        // Pressing down before setting off, or a tap: the hardest counts
+        if ( points.press && (points.length === 2) ) points.press[0] = Math.max(points.press[0], press ?? 1);
+        return;
+      }
     }
     points.push(Math.round(x * 10) / 10, Math.round(y * 10) / 10);
+    points.press?.push(press ?? 1);
   }
 
   move(event) {
@@ -99,8 +115,10 @@ export class Pen {
     clearTimeout(this.timer);
     this.timer = null;
     const {points, brush, width, color, pixel} = this.line;
+    // A lone first point may still be pressed harder
+    if ( !end && (points.length < 4) ) return;
     send("draw", {scene: this.scene.id, level: this.level, id: this.id, brush, width, color, pixel, from: this.sent,
-      points: points.slice(this.sent), end});
+      points: points.slice(this.sent), press: points.press?.slice(this.sent / 2) ?? null, end});
     this.sent = points.length;
   }
 
@@ -108,6 +126,7 @@ export class Pen {
     const p = this.line.points;
     if ( this.click && (p.length === 2) ) {
       p.push(p[0] + DOT, p[1]);
+      if ( p.press ) p.press = [0, 1].fill(Math.max(TAP, p.press[0]));
     }
     show(this.line, true);
     this.#send(true);
@@ -115,7 +134,7 @@ export class Pen {
     if ( points.length < 4 ) return dry(this.id);
     const {line: whole, laid} = steady(points, pixel);
     // Paint is saved point for point, so that it comes back exactly as it was laid
-    const line = brush ? whole : simplify(whole, 0.25 * Math.min(1, pixel));
+    const line = brush ? whole : simplify(whole, 0.25 * Math.min(1, pixel), width);
     if ( (line.length < 4) || (length(line) < 1) ) return dry(this.id);
     const place = placed(line);
     const painted = brush ? {brush, rubs: [], from: [place.x, place.y],
@@ -130,7 +149,7 @@ export class Pen {
       levels: this.level ? [this.level] : [],
       sort: this.sort,
       // Starting with no rubs, rather than nothing, gives Foundry's undo something to go back to
-      flags: {[ID]: {line: this.id, ...painted}}
+      flags: {[ID]: {line: this.id, ...painted, ...(line.press ? {press: line.press} : {})}}
     };
     try {
       const [saved] = await this.scene.createEmbeddedDocuments("Drawing", [data]);
@@ -169,7 +188,7 @@ export function placed(line) {
 /* -------------------------------------------- */
 
 /** Someone else is drawing. */
-export function onDraw({user, scene, level, id, brush, width, color, pixel, from, points, end}) {
+export function onDraw({user, scene, level, id, brush, width, color, pixel, from, points, press, end}) {
   if ( scene !== canvas.scene?.id ) return;
   if ( level && (level !== canvas.level?.id) ) return;
   if ( !Array.isArray(points) || !points.every(Number.isFinite) ) return;
@@ -180,7 +199,12 @@ export function onDraw({user, scene, level, id, brush, width, color, pixel, from
     line = {id, user, points: [], brush: brush ? (Object.hasOwn(BRUSHES, brush) ? brush : "dry") : null, width: Number(width) || 8, color, pixel: Number(pixel) || 1};
     wet.set(id, line);
   }
+  const had = line.points.length / 2;
   line.points.push(...points);
+  if ( Array.isArray(press) && (press.length === points.length / 2) && press.every(Number.isFinite) ) {
+    line.points.press ??= new Array(had).fill(1);
+    line.points.press.push(...press);
+  }
   show(line, !!end);
   if ( end ) line.timer = setTimeout(() => dry(id), 5000);
 }
