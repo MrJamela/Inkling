@@ -1,0 +1,144 @@
+/** The color selector: a palette button in Foundry's toolbar, and the swatches it opens. Everyone has their own color. */
+import {ID} from "./common.mjs";
+
+const TOOL = `${ID}-color`;
+
+const COLORS = {
+  Red: "#d0312d",
+  Orange: "#f07d1a",
+  Yellow: "#f5cf1b",
+  Green: "#2f9e44",
+  Blue: "#2563d9",
+  Purple: "#8b3fd1",
+  Pink: "#ec5fa3",
+  Brown: "#7a4a24",
+  White: "#ffffff",
+  Black: "#1a1a1a"
+};
+
+/** What the pen and the brush draw with: the chosen color, or your own Foundry color until you choose one. */
+export function inkColor() {
+  const chosen = game.settings.get(ID, "color");
+  return /^#[0-9a-f]{6}$/i.test(chosen) ? chosen : game.user.color.css;
+}
+
+/** The dot on the toolbar button. */
+export function showColor() {
+  document.documentElement.style.setProperty(`--${ID}-color`, inkColor());
+}
+
+export function registerColor() {
+  game.settings.register(ID, "color", {scope: "user", config: false, type: String, default: "", onChange: showColor});
+  // Linked from here rather than module.json, which Foundry only reads again when it restarts
+  const link = document.createElement("link");
+  link.rel = "stylesheet";
+  link.href = foundry.utils.getRoute(`modules/${ID}/styles/color.css`);
+  document.head.append(link);
+}
+
+/** The button sits with the token tools, where Foundry starts, and with the drawing tools. */
+export function addButton(controls) {
+  if ( !game.user.can("DRAWING_CREATE") ) return;
+  for ( const name of ["tokens", "drawings"] ) {
+    const tools = controls[name]?.tools;
+    if ( !tools ) continue;
+    tools[TOOL] = {
+      name: TOOL,
+      order: Math.max(0, ...Object.values(tools).map(t => t.order ?? 0)) + 1,
+      title: "Drawing Color",
+      icon: "fa-solid fa-palette",
+      button: true,
+      onChange: toggle
+    };
+  }
+}
+
+/* -------------------------------------------- */
+
+let panel = null;
+
+const button = () => document.querySelector(`#scene-controls button[data-tool="${TOOL}"]`);
+
+export function closeColors() {
+  if ( panel ) game.tooltip.deactivate();
+  panel?.remove();
+  panel = null;
+  window.removeEventListener("pointerdown", onOutside, {capture: true});
+  window.removeEventListener("keydown", onKey, {capture: true});
+}
+
+function onOutside(event) {
+  // The button itself closes the panel with its own click
+  if ( !panel?.contains(event.target) && !button()?.contains(event.target) ) closeColors();
+}
+
+function onKey(event) {
+  if ( event.key !== "Escape" ) return;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  closeColors();
+}
+
+function choose(color) {
+  closeColors();
+  return game.settings.set(ID, "color", color);
+}
+
+function swatch(name, color, chosen, onClick) {
+  const el = document.createElement("button");
+  el.type = "button";
+  el.className = "swatch";
+  el.style.setProperty("--swatch", color);
+  el.dataset.tooltip = name;
+  el.ariaLabel = name;
+  el.ariaPressed = String(chosen);
+  el.addEventListener("click", onClick);
+  return el;
+}
+
+/** Any other color, from the computer's own color picker. */
+function anyColor(color, chosen) {
+  const el = document.createElement("label");
+  el.className = `swatch any${chosen ? " chosen" : ""}`;
+  if ( chosen ) el.style.setProperty("--swatch", color);
+  el.dataset.tooltip = "Any Color";
+  const input = document.createElement("input");
+  input.type = "color";
+  input.value = color;
+  input.ariaLabel = "Any Color";
+  input.addEventListener("input", () => {
+    el.classList.add("chosen");
+    el.style.setProperty("--swatch", input.value);
+  });
+  input.addEventListener("change", () => choose(input.value));
+  el.append(input);
+  return el;
+}
+
+function toggle() {
+  if ( panel ) return closeColors();
+  const anchor = button()?.getBoundingClientRect();
+  if ( !anchor ) return;
+  const chosen = game.settings.get(ID, "color");
+  const known = Object.values(COLORS);
+  panel = document.createElement("div");
+  panel.id = `${ID}-colors`;
+  const yours = swatch("Your Player Color", game.user.color.css, !chosen, () => choose(""));
+  yours.innerHTML = `<i class="fa-solid fa-user" inert></i>`;
+  panel.append(
+    yours,
+    ...Object.entries(COLORS).map(([name, color]) => swatch(name, color, chosen === color, () => choose(color))),
+    anyColor(inkColor(), !!chosen && !known.includes(chosen))
+  );
+  // The names open away from the other row, and the button's own name makes way for the swatches
+  [...panel.children].forEach((el, i) => el.dataset.tooltipDirection = i < 6 ? "UP" : "DOWN");
+  game.tooltip.deactivate();
+  document.body.append(panel);
+  // Beside the button, level with its middle, and never off the screen
+  const {width, height} = panel.getBoundingClientRect();
+  const top = anchor.top + (anchor.height / 2) - (height / 2);
+  panel.style.left = `${Math.min(anchor.right + 10, window.innerWidth - width - 8)}px`;
+  panel.style.top = `${Math.clamp(top, 8, window.innerHeight - height - 8)}px`;
+  window.addEventListener("pointerdown", onOutside, {capture: true});
+  window.addEventListener("keydown", onKey, {capture: true});
+}

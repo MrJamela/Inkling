@@ -4,6 +4,7 @@
  */
 import {ID, SOCKET, isOurs, trackMouse} from "./common.mjs";
 import {scrapPaint} from "./brush.mjs";
+import {addButton, closeColors, registerColor, showColor} from "./color.mjs";
 import {Brush, Pen, dry, dryAll, onDraw} from "./pen.mjs";
 import {Eraser, clearAll, forgetAll, onRub, onRubbed, onSaved, paintSaved, reconsider} from "./eraser.mjs";
 
@@ -26,6 +27,7 @@ function putDown(Tool) {
 }
 
 Hooks.once("init", () => {
+  registerColor();
   game.keybindings.register(ID, "draw", {
     name: "Draw",
     hint: "Hold and move the mouse to draw on the map.",
@@ -58,7 +60,10 @@ Hooks.once("init", () => {
   });
 });
 
+Hooks.on("getSceneControlButtons", addButton);
+
 Hooks.once("ready", () => {
+  showColor();
   window.addEventListener("pointermove", event => {
     trackMouse(event);
     tool?.move(event);
@@ -99,7 +104,13 @@ Hooks.on("updateDrawing", (document, changed) => {
 
 Hooks.on("destroyDrawing", scrapPaint);
 
+/** Your own Foundry color can be changed while you play. */
+Hooks.on("updateUser", user => {
+  if ( user.isSelf ) showColor();
+});
+
 Hooks.on("canvasTearDown", () => {
+  closeColors();
   putDown();
   dryAll();
   forgetAll();

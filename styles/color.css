@@ -1,0 +1,86 @@
+/* The current color, as a dot on the toolbar button */
+#scene-controls button[data-tool="my-quickdraw-color"] {
+  position: relative;
+}
+#scene-controls button[data-tool="my-quickdraw-color"]::after {
+  content: "";
+  position: absolute;
+  right: 2px;
+  bottom: 2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--my-quickdraw-color);
+  box-shadow: 0 0 0 1.5px #fff, 0 0 0 2.5px #000;
+}
+
+#my-quickdraw-colors {
+  position: fixed;
+  z-index: 10000;
+  display: grid;
+  grid-template-columns: repeat(6, 32px);
+  gap: 8px;
+  padding: 10px;
+  border-radius: 8px;
+  background: #2b2a30;
+  border: 1px solid #55525e;
+  box-shadow: 0 4px 14px rgb(0 0 0 / 50%);
+}
+#my-quickdraw-colors .swatch {
+  all: unset;
+  box-sizing: border-box;
+  position: relative;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: var(--swatch);
+  border: 1px solid rgb(255 255 255 / 35%);
+  cursor: pointer;
+}
+#my-quickdraw-colors .swatch:hover {
+  transform: scale(1.12);
+}
+#my-quickdraw-colors .swatch[aria-pressed="true"],
+#my-quickdraw-colors .swatch.chosen {
+  box-shadow: 0 0 0 2px #2b2a30, 0 0 0 4px #fff;
+}
+#my-quickdraw-colors .swatch:focus-visible,
+#my-quickdraw-colors .swatch:focus-within {
+  outline: 2px solid #ffd54a;
+  outline-offset: 4px;
+}
+/* Your Player Color carries a person, so it can't be mistaken for the same color beside it */
+#my-quickdraw-colors .swatch i {
+  position: absolute;
+  inset: 0;
+  width: auto;
+  height: auto;
+  margin: 0;
+  display: grid;
+  place-items: center;
+  font-size: 14px;
+  color: #fff;
+  text-shadow: 0 0 2px #000, 0 0 3px #000;
+}
+/* Any Color: the wheel, with the color you made in the middle once you have one */
+#my-quickdraw-colors .any {
+  background: conic-gradient(#e33, #ec3, #3b4, #2bc, #36e, #b3d, #e33);
+}
+#my-quickdraw-colors .any.chosen::after {
+  content: "";
+  position: absolute;
+  inset: 6px;
+  border-radius: 50%;
+  background: var(--swatch);
+  box-shadow: 0 0 0 1.5px #fff;
+  pointer-events: none;
+}
+#my-quickdraw-colors .any input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}

@@ -1,5 +1,6 @@
 import {ID, SEND_EVERY, mayDraw, mouse, overlay, paint, positions, send, toScene} from "./common.mjs";
 import {WetPaint} from "./brush.mjs";
+import {inkColor} from "./color.mjs";
 import {box, length, simplify, steady} from "./geometry.mjs";
 
 /** How far the mouse moves before the next point is taken, in screen pixels. */
@@ -52,7 +53,7 @@ export class Pen {
     this.sort = Math.max(canvas.drawings.getMaxSort() + 1, 0);
     this.id = foundry.utils.randomID();
     const {brush} = this.constructor;
-    this.line = {user: game.user.id, points: [], brush, width: thickness(brush), color: game.user.color.css,
+    this.line = {user: game.user.id, points: [], brush, width: thickness(brush), color: inkColor(),
       pixel: 1 / canvas.stage.scale.x};
     this.sent = 0;
     wet.set(this.id, this.line);
