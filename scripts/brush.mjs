@@ -1,9 +1,11 @@
 /**
- * The image paintbrush: a picture of bristles stamped along a stroke, painted into real pixels.
+ * The image paintbrushes: pictures pressed along a stroke, into real pixels.
  * What is saved is the stroke and where it was rubbed; every screen paints the same picture from that.
  */
 import {ID} from "./common.mjs";
-import {brushStamps} from "./geometry.mjs";
+import {length} from "./geometry.mjs";
+import {SLANT, brushLook, isDot, presses, ribbon, samples, seedOf} from "./strokes.mjs";
+import {paperOf, streaksOf, tip} from "./tips.mjs";
 
 /** Paint is kept in square tiles, only where there is some, so a long thin stroke doesn't need a map-sized picture. */
 const TILE = 256;
@@ -12,46 +14,11 @@ const TILE = 256;
 const BUDGET = 60e6;
 let used = 0;
 
-let bristles = null;
-let rubber = null;
+/** A sheet of paper covers this many grid squares before it repeats, and the watercolor's clouds this many. */
+const PAPER = {rough: 3, light: 3, cloud: 8};
 
-/** The brush seen end on: a scatter of bristles, a little random but always the same. */
-function bristlePicture() {
-  if ( bristles?.valid && bristles.baseTexture ) return bristles;
-  const size = 256;
-  const c = document.createElement("canvas");
-  c.width = c.height = size;
-  const x = c.getContext("2d");
-  let seed = 11;
-  const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-  x.fillStyle = "#fff";
-  for ( let i = 0; i < 90; i++ ) {
-    const a = random() * Math.PI * 2;
-    const d = Math.sqrt(random());
-    const r = size * (0.011 + (random() * 0.039));
-    x.globalAlpha = Math.min(1, 0.25 + (random() * 0.75 * (1 - ((0.85 * d) ** 3))));
-    x.beginPath();
-    x.arc((size / 2) + (Math.cos(a) * d * size * 0.16), (size / 2) + (Math.sin(a) * d * size * 0.45), r, 0, Math.PI * 2);
-    x.fill();
-  }
-  return bristles = PIXI.Texture.from(c);
-}
-
-/** The eraser's tip: solid, with a slightly soft edge. */
-function rubberPicture() {
-  if ( rubber?.valid && rubber.baseTexture ) return rubber;
-  const size = 64;
-  const c = document.createElement("canvas");
-  c.width = c.height = size;
-  const x = c.getContext("2d");
-  const g = x.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
-  g.addColorStop(0, "rgba(255,255,255,1)");
-  g.addColorStop(0.82, "rgba(255,255,255,1)");
-  g.addColorStop(1, "rgba(255,255,255,0)");
-  x.fillStyle = g;
-  x.fillRect(0, 0, size, size);
-  return rubber = PIXI.Texture.from(c);
-}
+/** The bristles' streaks run this many brush widths before they repeat. */
+const RUN = 14;
 
 /** A reusable row of little pictures, so painting doesn't make thousands of new ones. */
 const row = new PIXI.Container();
@@ -59,21 +26,114 @@ const nothing = new PIXI.Container();
 const spare = [];
 
 /* -------------------------------------------- */
+/*  How a tile is shown                         */
+/* -------------------------------------------- */
+
+/*
+ * A tile only holds how much paint is where. Color, thickness, paper and the paler middle come in as it is shown, so
+ * they are the same all over the stroke however often it crosses itself.
+ */
+const TILE_VERTEX = `precision highp float;
+attribute vec2 aVertexPosition;
+uniform mat3 projectionMatrix;
+uniform mat3 translationMatrix;
+uniform vec3 uSheet;
+varying vec2 vTile;
+varying vec2 vPaper;
+void main() {
+  vTile = aVertexPosition / ${TILE}.0;
+  vPaper = uSheet.xy + (aVertexPosition * uSheet.z);
+  gl_Position = vec4((projectionMatrix * translationMatrix * vec3(aVertexPosition, 1.0)).xy, 0.0, 1.0);
+}`;
+
+const TILE_FRAGMENT = `precision highp float;
+varying vec2 vTile;
+varying vec2 vPaper;
+uniform sampler2D uPaint;
+uniform sampler2D uMiddle;
+uniform sampler2D uPaper;
+uniform vec3 uColor;
+uniform float uRim;
+uniform float uGrain;
+uniform float uOpacity;
+uniform float uAlpha;
+void main() {
+  float a = texture2D(uPaint, vTile).a;
+  a *= 1.0 - (uRim * texture2D(uMiddle, vTile).a);
+  a *= 1.0 - (uGrain * texture2D(uPaper, vPaper).a);
+  a *= uOpacity * uAlpha;
+  gl_FragColor = vec4(uColor * a, a);
+}`;
+
+const RIBBON_VERTEX = `precision highp float;
+attribute vec2 aVertexPosition;
+attribute vec2 aStreak;
+attribute float aWet;
+uniform mat3 projectionMatrix;
+uniform mat3 translationMatrix;
+varying vec2 vStreak;
+varying float vWet;
+void main() {
+  vStreak = aStreak;
+  vWet = aWet;
+  gl_Position = vec4((projectionMatrix * translationMatrix * vec3(aVertexPosition, 1.0)).xy, 0.0, 1.0);
+}`;
+
+const RIBBON_FRAGMENT = `precision highp float;
+varying vec2 vStreak;
+varying float vWet;
+uniform sampler2D uStreaks;
+void main() {
+  float load = texture2D(uStreaks, vStreak).a * 2.0;
+  gl_FragColor = vec4(clamp((load - (1.0 - vWet) - 0.28) * 2.2, 0.0, 1.0));
+}`;
+
+let square = null;
+
+function tileMesh(uniforms) {
+  square ??= new PIXI.Geometry()
+    .addAttribute("aVertexPosition", [0, 0, TILE, 0, TILE, TILE, 0, TILE], 2)
+    .addIndex([0, 1, 2, 0, 2, 3]);
+  const shader = PIXI.Shader.from(TILE_VERTEX, TILE_FRAGMENT, {...uniforms, uAlpha: 1});
+  // PIXI hands over how see-through the drawing is just before it is shown
+  shader.update = () => shader.uniforms.uAlpha = shader.alpha ?? 1;
+  return new PIXI.Mesh(square, shader);
+}
+
+/* -------------------------------------------- */
 
 /** One stroke's paint. */
 export class Paint extends PIXI.Container {
   #tiles = new Map();
   #sharpness = null;
+  #look;
+  #rgb;
+  #seed;
+  #paper;
+  #streaks = null;
 
-  get #texels() {
-    return Math.round(TILE * this.#sharpness) ** 2;
+  /**
+   * @param {object} options
+   * @param {string} options.brush
+   * @param {string} options.color
+   * @param {string} options.id       The stroke's own id: the same scatter on every screen
+   * @param {number[]} options.from   Where this paint's corner is on the paper
+   */
+  constructor({brush, color, id, from = [0, 0], grid = canvas.dimensions.size}) {
+    super();
+    this.brush = brush;
+    this.#look = brushLook(brush);
+    this.#rgb = Array.from(PIXI.Color.shared.setValue(color).toRgbArray());
+    this.#seed = seedOf(id);
+    this.#paper = {from, scale: 1 / ((PAPER[this.#look.paper] ?? 1) * grid)};
   }
 
   /** Take all the paint off. */
   clear() {
-    for ( const {picture, sprite} of this.#tiles.values() ) {
-      sprite.destroy();
-      picture.destroy(true);
+    for ( const {paint, middle, mesh} of this.#tiles.values() ) {
+      mesh.destroy();
+      paint.destroy(true);
+      middle?.destroy(true);
       used -= this.#texels;
     }
     this.#tiles.clear();
@@ -83,63 +143,152 @@ export class Paint extends PIXI.Container {
   destroy(options) {
     if ( this.destroyed ) return;
     this.clear();
+    this.#streaks?.destroy();
     super.destroy(options);
   }
 
-  /** Press pictures onto the tiles they fall on: marks are {x, y, size, angle, alpha}. */
-  #press(marks, texture, {color = 0xFFFFFF, erase = false, reach}) {
-    const byTile = new Map();
-    for ( const m of marks ) {
-      const half = (m.size / 2) * reach;
-      for ( let i = Math.floor((m.x - half) / TILE); i <= Math.floor((m.x + half) / TILE); i++ ) {
-        for ( let j = Math.floor((m.y - half) / TILE); j <= Math.floor((m.y + half) / TILE); j++ ) {
-          const key = `${i},${j}`;
-          // There is nothing to rub out where there is no paint
-          if ( erase && !this.#tiles.has(key) ) continue;
-          if ( !byTile.has(key) ) byTile.set(key, {i, j, marks: []});
-          byTile.get(key).marks.push(m);
-        }
-      }
-    }
-    for ( const [key, {i, j, marks}] of byTile ) {
-      const tile = this.#tiles.get(key) ?? this.#lay(key, i, j);
-      while ( spare.length < marks.length ) {
-        const s = new PIXI.Sprite();
-        s.anchor.set(0.5);
-        spare.push(s);
-      }
-      row.removeChildren();
-      marks.forEach((m, n) => {
-        const s = spare[n];
-        s.texture = texture;
-        s.position.set(m.x, m.y);
-        s.width = s.height = m.size;
-        s.rotation = m.angle ?? 0;
-        s.alpha = m.alpha ?? 1;
-        s.tint = color;
-        s.blendMode = erase ? PIXI.BLEND_MODES.ERASE : PIXI.BLEND_MODES.NORMAL;
-        row.addChild(s);
-      });
-      canvas.app.renderer.render(row, {renderTexture: tile.picture, clear: false,
-        transform: new PIXI.Matrix(1, 0, 0, 1, -i * TILE, -j * TILE)});
-    }
-    row.removeChildren();
+  get #texels() {
+    return ((TILE * this.#sharpness) ** 2) * (this.#look.rim ? 2 : 1);
   }
 
-  #lay(key, i, j) {
-    this.#sharpness ??= used > BUDGET ? 0.75 : Math.clamp(160 / canvas.dimensions.size, 1, 2);
-    const picture = PIXI.RenderTexture.create({width: TILE, height: TILE, resolution: this.#sharpness});
-    canvas.app.renderer.render(nothing, {renderTexture: picture, clear: true});
-    const sprite = this.addChild(new PIXI.Sprite(picture));
-    sprite.position.set(i * TILE, j * TILE);
+  /** The tile at a place in the grid of tiles, laid if it isn't there yet. */
+  #tile(key, i, j) {
+    const old = this.#tiles.get(key);
+    if ( old ) return old;
+    // Whole pixels to a tile, or a hair's gap shows between one and the next
+    this.#sharpness ??= Math.round(TILE * (used > BUDGET ? 0.75 : Math.clamp(160 / canvas.dimensions.size, 1, 2))) / TILE;
+    const blank = () => {
+      const picture = PIXI.RenderTexture.create({width: TILE, height: TILE, resolution: this.#sharpness});
+      canvas.app.renderer.render(nothing, {renderTexture: picture, clear: true});
+      return picture;
+    };
+    const {rim = 0, grain = 0, opacity, paper} = this.#look;
+    const {from, scale} = this.#paper;
+    const paint = blank();
+    const middle = rim ? blank() : null;
+    const part = v => v - Math.floor(v);
+    const mesh = this.addChild(tileMesh({
+      uPaint: paint,
+      uMiddle: middle ?? PIXI.Texture.WHITE,
+      uPaper: paper ? paperOf(paper) : PIXI.Texture.WHITE,
+      uSheet: [part(((i * TILE) + from[0]) * scale), part(((j * TILE) + from[1]) * scale), scale],
+      uColor: this.#rgb,
+      uRim: rim,
+      uGrain: grain,
+      uOpacity: opacity
+    }));
+    mesh.position.set(i * TILE, j * TILE);
     used += this.#texels;
-    const tile = {picture, sprite};
+    const tile = {paint, middle, mesh};
     this.#tiles.set(key, tile);
     return tile;
   }
 
-  stamp(stamps, color) {
-    this.#press(stamps, bristlePicture(), {color: PIXI.Color.shared.setValue(color).toNumber(), reach: 1.45});
+  /** Sort things into the tiles they fall on: each has a middle and a reach. */
+  #sort(things, reach, laid = true) {
+    const byTile = new Map();
+    for ( const m of things ) {
+      const half = reach(m);
+      for ( let i = Math.floor((m.x - half) / TILE); i <= Math.floor((m.x + half) / TILE); i++ ) {
+        for ( let j = Math.floor((m.y - half) / TILE); j <= Math.floor((m.y + half) / TILE); j++ ) {
+          const key = `${i},${j}`;
+          // There is nothing to rub out where there is no paint
+          if ( !laid && !this.#tiles.has(key) ) continue;
+          if ( !byTile.has(key) ) byTile.set(key, {key, i, j, things: []});
+          byTile.get(key).things.push(m);
+        }
+      }
+    }
+    return byTile.values();
+  }
+
+  #render(what, picture, i, j) {
+    canvas.app.renderer.render(what, {renderTexture: picture, clear: false,
+      transform: new PIXI.Matrix(1, 0, 0, 1, -i * TILE, -j * TILE)});
+  }
+
+  /** Press a picture onto the tiles: marks are {x, y, size, angle, alpha}. */
+  #press(marks, texture, {erase = false, reach = 1} = {}) {
+    for ( const {key, i, j, things} of this.#sort(marks, m => (m.size / 2) * reach, !erase) ) {
+      const tile = this.#tile(key, i, j);
+      while ( spare.length < things.length ) {
+        const s = new PIXI.Sprite();
+        s.anchor.set(0.5);
+        spare.push(s);
+      }
+      const lay = (picture, scale, thick) => {
+        row.removeChildren();
+        things.forEach((m, n) => {
+          const s = spare[n];
+          s.texture = texture;
+          s.position.set(m.x, m.y);
+          s.width = s.height = m.size * scale;
+          s.rotation = m.angle ?? 0;
+          s.alpha = (m.alpha ?? 1) * thick;
+          s.blendMode = erase ? PIXI.BLEND_MODES.ERASE : PIXI.BLEND_MODES.NORMAL;
+          row.addChild(s);
+        });
+        this.#render(row, picture, i, j);
+      };
+      lay(tile.paint, 1, 1);
+      if ( tile.middle && !erase ) lay(tile.middle, 0.8, 0.5);
+    }
+    row.removeChildren();
+  }
+
+  /** Lay a length of the dry brush's ribbon. */
+  #unroll(pairs) {
+    const n = pairs.length;
+    const start = (this.#seed % 997) / 997;
+    const at = new Float32Array(n * 4);
+    const streak = new Float32Array(n * 4);
+    const wet = new Float32Array(n * 2);
+    const index = new Uint32Array((n - 1) * 6);
+    pairs.forEach((p, i) => {
+      at.set([p.x + p.dx, p.y + p.dy, p.x - p.dx, p.y - p.dy], i * 4);
+      const v = start + (p.along / RUN);
+      streak.set([1, v, 0, v], i * 4);
+      wet.set([p.wet, p.wet], i * 2);
+      if ( i ) index.set([(2 * i) - 2, (2 * i) - 1, 2 * i, (2 * i) - 1, 2 * i, (2 * i) + 1], (i - 1) * 6);
+    });
+    const geometry = new PIXI.Geometry()
+      .addAttribute("aVertexPosition", at, 2)
+      .addAttribute("aStreak", streak, 2)
+      .addAttribute("aWet", wet, 1)
+      .addIndex(index);
+    this.#streaks ??= PIXI.Shader.from(RIBBON_VERTEX, RIBBON_FRAGMENT, {uStreaks: streaksOf()});
+    const mesh = new PIXI.Mesh(geometry, this.#streaks);
+    for ( const {key, i, j} of this.#sort(pairs, p => (Math.hypot(p.dx, p.dy) * 1.2) + 2) ) {
+      this.#render(mesh, this.#tile(key, i, j).paint, i, j);
+    }
+    mesh.destroy();
+  }
+
+  /**
+   * Paint a stroke, or go on with one: what was already laid is left alone.
+   * @param {number[]} line
+   * @param {{width: number, tail?: number, going?: boolean}} options
+   */
+  stroke(line, {width, tail = 0, going = false}) {
+    if ( line.length < 4 ) return;
+    const options = {width, tail, going, seed: this.#seed};
+    this.laid ??= 0;
+    if ( this.#look.ribbon && !isDot(line) ) {
+      const pairs = ribbon(line, options);
+      if ( pairs.length - this.laid < 1 ) return;
+      // Begin at the last pair laid, so the new length joins on
+      const fresh = pairs.slice(Math.max(0, this.laid - 1));
+      if ( fresh.length < 2 ) return;
+      this.#unroll(fresh);
+      this.laid = pairs.length;
+      return;
+    }
+    const marks = presses(this.brush, line, options);
+    const fresh = marks.slice(this.laid);
+    if ( !fresh.length ) return;
+    if ( this.#look.tip === "chisel" ) for ( const m of fresh ) m.angle = SLANT;
+    this.#press(fresh, tip(this.#look.tip), {reach: 1.45});
+    this.laid = marks.length;
   }
 
   /** Rub a round eraser of radius r from A to B. */
@@ -150,50 +299,13 @@ export class Paint extends PIXI.Container {
       const t = i / steps;
       marks.push({x: ax + (t * (bx - ax)), y: ay + (t * (by - ay)), size: r * 2});
     }
-    this.#press(marks, rubberPicture(), {erase: true, reach: 1});
+    this.#press(marks, tip("rubber"), {erase: true});
   }
 }
 
 /* -------------------------------------------- */
 
-/** A stroke being painted: the part that can no longer change is painted once, only the tail is painted again. */
-export class WetPaint extends PIXI.Container {
-  #settled = this.addChild(new Paint());
-  #tail = this.addChild(new PIXI.Container());
-  #done = 0;
-
-  show(line, {width, color, pixel}) {
-    const {stamps, sure} = brushStamps(line, width, pixel);
-    if ( sure > this.#done ) {
-      this.#settled.stamp(stamps.slice(this.#done, sure), color);
-      this.#done = sure;
-    }
-    const tail = stamps.slice(this.#done);
-    while ( this.#tail.children.length > tail.length ) this.#tail.removeChildAt(this.#tail.children.length - 1).destroy();
-    tail.forEach((m, n) => {
-      let s = this.#tail.children[n];
-      if ( !s ) {
-        s = this.#tail.addChild(new PIXI.Sprite(bristlePicture()));
-        s.anchor.set(0.5);
-      }
-      s.position.set(m.x, m.y);
-      s.width = s.height = m.size;
-      s.rotation = m.angle;
-      s.alpha = m.alpha;
-      s.tint = PIXI.Color.shared.setValue(color).toNumber();
-    });
-  }
-
-  destroy() {
-    if ( this.destroyed ) return;
-    this.#settled.destroy();
-    super.destroy({children: true});
-  }
-}
-
-/* -------------------------------------------- */
-
-/** Was this line painted with the brush? */
+/** Was this line painted with a brush? */
 export function isBrush(document) {
   return !!document.flags?.[ID]?.brush;
 }
@@ -219,16 +331,12 @@ const paints = new WeakMap();
 /** Paint a saved stroke afresh, with everything rubbed out of it so far. */
 export function paintBrush(drawing, wetSteps = []) {
   const {document, shape} = drawing;
+  const {brush, line, tail, from} = document.flags[ID];
   shape.clear();
-  let paint = paints.get(drawing);
-  if ( !paint || paint.destroyed || (paint.parent !== shape) ) {
-    paint?.destroy();
-    paint = shape.addChild(new Paint());
-    paints.set(drawing, paint);
-  }
-  paint.clear();
-  const {stamps} = brushStamps(document.shape.points, document.strokeWidth);
-  paint.stamp(stamps, String(document.strokeColor));
+  paints.get(drawing)?.destroy();
+  const paint = shape.addChild(new Paint({brush, color: String(document.strokeColor), id: line, from}));
+  paints.set(drawing, paint);
+  paint.stroke(document.shape.points, {width: document.strokeWidth, tail});
   for ( const step of rubSteps(savedRubs(document)) ) paint.rub(step);
   for ( const step of wetSteps ) paint.rub(step);
 }
@@ -244,9 +352,9 @@ export function scrapPaint(drawing) {
   paints.delete(drawing);
 }
 
-/** Is there any paint left once a stroke has been rubbed? Looks at five bristles across, all the way along. */
+/** Is there any paint left once a stroke has been rubbed? Looks all over it. */
 export function anyPaintLeft(document, steps) {
-  const {stamps} = brushStamps(document.shape.points, document.strokeWidth);
+  const {brush, line, tail} = document.flags[ID];
   const under = (x, y) => steps.some(({ax, ay, bx, by, r}) => {
     const dx = bx - ax;
     const dy = by - ay;
@@ -254,8 +362,26 @@ export function anyPaintLeft(document, steps) {
     const t = l ? Math.clamp((((x - ax) * dx) + ((y - ay) * dy)) / l, 0, 1) : 0;
     return Math.hypot(x - ax - (t * dx), y - ay - (t * dy)) < r * 0.95;
   });
-  // Every sixth of the brush's width is close enough to look
-  const every = Math.max(1, Math.round(document.strokeWidth / 6 / (Math.hypot(stamps[1]?.x - stamps[0].x, stamps[1]?.y - stamps[0].y) || 1)));
-  return stamps.some((m, i) => (i % every === 0) && [-0.4, -0.2, 0, 0.2, 0.4].some(k =>
-    !under(m.x - (Math.sin(m.angle) * m.size * k), m.y + (Math.cos(m.angle) * m.size * k))));
+  return samples(brush, document.shape.points, {width: document.strokeWidth, tail, seed: seedOf(line)})
+    .some(([x, y]) => !under(x, y));
+}
+
+/* -------------------------------------------- */
+
+/** A little picture of what a brush does, in a color, for the panel. */
+export function brushSample(brush, color, w, h) {
+  const width = 15 * brushLook(brush).wide;
+  const line = [];
+  for ( let i = 0; i <= 60; i++ ) {
+    const t = i / 60;
+    line.push(12 + (t * (w - 24)), (h / 2) - (Math.sin(t * Math.PI * 2) * (h * 0.2)));
+  }
+  const paint = new Paint({brush, color, id: "sample", grid: 45});
+  paint.stroke(line, {width, tail: length(line) * 0.2});
+  const picture = PIXI.RenderTexture.create({width: w, height: h, resolution: 2});
+  canvas.app.renderer.render(paint, {renderTexture: picture, clear: true});
+  const c = canvas.app.renderer.extract.canvas(picture);
+  paint.destroy();
+  picture.destroy(true);
+  return c;
 }

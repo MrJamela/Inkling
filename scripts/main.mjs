@@ -89,8 +89,9 @@ Hooks.once("ready", () => {
   showColor();
   window.addEventListener("pointermove", event => {
     trackMouse(event);
-    // The button came up somewhere we couldn't see
-    if ( tool && byMouse && !(event.buttons & 1) ) putDown();
+    // The button came up somewhere we couldn't see. Only a real mouse can say so: Foundry sends itself a move, with no
+    // button down, whenever something on the map changes, and that mustn't cut a line short
+    if ( tool && byMouse && event.isTrusted && !(event.buttons & 1) ) putDown();
     tool?.move(event);
     if ( modeTool() ) showMode();
   }, {capture: true, passive: true});
@@ -147,6 +148,11 @@ Hooks.on("updateDrawing", (document, changed) => {
 });
 
 Hooks.on("destroyDrawing", scrapPaint);
+
+/** Undone or cleared before Foundry had painted it even once: the line in progress is still standing in for it. */
+Hooks.on("deleteDrawing", document => {
+  if ( isOurs(document) ) dry(document.flags[ID].line);
+});
 
 /** Zooming changes the size of the ring. */
 Hooks.on("canvasPan", () => {

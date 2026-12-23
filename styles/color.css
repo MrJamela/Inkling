@@ -19,12 +19,54 @@
   z-index: 10000;
   display: grid;
   grid-template-columns: repeat(6, 32px);
-  gap: 8px;
+  justify-content: space-between;
+  width: 348px;
+  box-sizing: border-box;
+  gap: 10px 0;
   padding: 10px;
   border-radius: 8px;
   background: #2b2a30;
   border: 1px solid #55525e;
   box-shadow: 0 4px 14px rgb(0 0 0 / 50%);
+}
+/* The brushes: a stroke of each on middle grey, where black and white both show */
+#my-quickdraw-colors .brushes {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(3, 104px);
+  justify-content: space-between;
+  gap: 8px 0;
+}
+#my-quickdraw-colors .brush {
+  all: unset;
+  display: grid;
+  border-radius: 6px;
+  overflow: clip;
+  background: #8f8b96;
+  cursor: pointer;
+}
+#my-quickdraw-colors .brush canvas {
+  display: block;
+  width: 104px;
+  height: 40px;
+}
+#my-quickdraw-colors .brush span {
+  padding: 3px 0;
+  text-align: center;
+  font-size: 13px;
+  line-height: 16px;
+  color: #f1eff5;
+  background: #3b3943;
+}
+#my-quickdraw-colors .brush:hover span {
+  background: #4d4a57;
+}
+#my-quickdraw-colors .brush[aria-pressed="true"] {
+  box-shadow: 0 0 0 2px #2b2a30, 0 0 0 4px #fff;
+}
+#my-quickdraw-colors .brush:focus-visible {
+  outline: 2px solid #ffd54a;
+  outline-offset: 4px;
 }
 #my-quickdraw-colors .swatch {
   all: unset;

@@ -1,27 +1,37 @@
 import {ID, SEND_EVERY, mayDraw, mouse, overlay, paint, positions, send, toScene} from "./common.mjs";
-import {WetPaint} from "./brush.mjs";
-import {inkColor, inkThickness} from "./color.mjs";
+import {Paint} from "./brush.mjs";
+import {inkBrush, inkColor, inkThickness} from "./color.mjs";
 import {DOT, box, length, simplify, steady} from "./geometry.mjs";
+import {BRUSHES, brushLook} from "./strokes.mjs";
 
 /** How far the mouse moves before the next point is taken, in screen pixels. */
 const SPACING = 2;
 
-/** Lines being drawn right now, by anyone, that aren't saved yet: id → {graphics, points, user, ...} */
+/** Lines being drawn right now, by anyone, that aren't saved yet: id → {id, graphics, points, user, ...} */
 const wet = new Map();
 
-/** The same thickness against the grid on every map. Usually the pen is a tenth of a square, the brush four tenths. */
+/** The same thickness against the grid on every map. Usually the pen is a tenth of a square, and a brush about four tenths. */
 function thickness(brush) {
-  return Math.max(2, Math.round(canvas.dimensions.size * (brush ? 0.4 : 0.1) * inkThickness()));
+  const usual = brush ? 0.4 * brushLook(brush).wide : 0.1;
+  return Math.max(2, Math.round(canvas.dimensions.size * usual * inkThickness()));
 }
 
-function show(line) {
+/**
+ * Show a line in progress: only the part that can't change any more, a little behind the mouse. The last stretch
+ * follows when the line is done.
+ */
+function show(line, done = false) {
   if ( line.points.length < 4 ) return;
   if ( !line.graphics || line.graphics.destroyed ) {
-    line.graphics = overlay().addChild(line.brush ? new WetPaint() : new PIXI.Graphics());
+    line.graphics = overlay().addChild(line.brush ? new Paint(line) : new PIXI.Graphics());
   }
-  const steadied = steady(line.points, line.pixel);
-  if ( line.brush ) line.graphics.show(steadied, line);
-  else paint(line.graphics, [steadied], line);
+  const {line: whole, laid} = steady(line.points, line.pixel);
+  const shown = whole.slice(0, laid);
+  if ( line.brush ) {
+    if ( done ) line.graphics.stroke(whole, {width: line.width, tail: length(whole) - length(shown)});
+    else line.graphics.stroke(shown, {width: line.width, going: true});
+  }
+  else if ( done || (laid >= 4) ) paint(line.graphics, [done ? whole : shown], line);
 }
 
 /** The saved line is on the map (or the line was abandoned): take the wet one away. */
@@ -39,9 +49,12 @@ export function dryAll(userId) {
 
 /* -------------------------------------------- */
 
-/** One stroke of the pen (or the brush), from the key going down to the key coming up. */
+/** One stroke of the pen (or a brush), from the key going down to the key coming up. */
 export class Pen {
-  static brush = false;
+  /** Which brush, if it isn't the pen. */
+  static get brush() {
+    return null;
+  }
 
   static start(options) {
     return mayDraw() ? new this(options) : null;
@@ -59,7 +72,7 @@ export class Pen {
     this.sort = Math.max(canvas.drawings.getMaxSort() + 1, 0);
     this.id = foundry.utils.randomID();
     const {brush} = this.constructor;
-    this.line = {user: game.user.id, points: [], brush, width: thickness(brush), color: inkColor(),
+    this.line = {id: this.id, user: game.user.id, points: [], brush, width: thickness(brush), color: inkColor(),
       pixel: 1 / canvas.stage.scale.x};
     this.sent = 0;
     wet.set(this.id, this.line);
@@ -95,14 +108,20 @@ export class Pen {
     const p = this.line.points;
     if ( this.click && (p.length === 2) ) {
       p.push(p[0] + DOT, p[1]);
-      show(this.line);
     }
+    show(this.line, true);
     this.#send(true);
     const {points, brush, width, color, pixel} = this.line;
-    const line = simplify(steady(points, pixel), 0.25 * Math.min(1, pixel)).map(v => Math.round(v * 10) / 10);
+    if ( points.length < 4 ) return dry(this.id);
+    const {line: whole, laid} = steady(points, pixel);
+    // Paint is saved point for point, so that it comes back exactly as it was laid
+    const line = brush ? whole : simplify(whole, 0.25 * Math.min(1, pixel));
     if ( (line.length < 4) || (length(line) < 1) ) return dry(this.id);
+    const place = placed(line);
+    const painted = brush ? {brush, rubs: [], from: [place.x, place.y],
+      tail: Math.round((length(whole) - length(whole.slice(0, laid))) * 1000) / 1000} : {};
     const data = {
-      ...placed(line),
+      ...place,
       author: game.user.id,
       strokeWidth: width, strokeColor: color, strokeAlpha: 1,
       fillType: CONST.DRAWING_FILL_TYPES.NONE,
@@ -111,7 +130,7 @@ export class Pen {
       levels: this.level ? [this.level] : [],
       sort: this.sort,
       // Starting with no rubs, rather than nothing, gives Foundry's undo something to go back to
-      flags: {[ID]: {line: this.id, ...(brush ? {brush: "bristle", rubs: []} : {})}}
+      flags: {[ID]: {line: this.id, ...painted}}
     };
     try {
       const [saved] = await this.scene.createEmbeddedDocuments("Drawing", [data]);
@@ -124,9 +143,11 @@ export class Pen {
   }
 }
 
-/** The same hand, with the image paintbrush. */
+/** The same hand, with whichever paintbrush is chosen. */
 export class Brush extends Pen {
-  static brush = true;
+  static get brush() {
+    return inkBrush();
+  }
 }
 
 /** Where a line sits, in the form Foundry stores: its corner, its size, and its points measured from that corner. */
@@ -156,10 +177,10 @@ export function onDraw({user, scene, level, id, brush, width, color, pixel, from
   if ( !line ) {
     // Arrived halfway through someone's stroke, or after it was saved: wait for the saved line instead
     if ( from !== 0 ) return;
-    line = {user, points: [], brush: !!brush, width: Number(width) || 8, color, pixel: Number(pixel) || 1};
+    line = {id, user, points: [], brush: brush ? (Object.hasOwn(BRUSHES, brush) ? brush : "dry") : null, width: Number(width) || 8, color, pixel: Number(pixel) || 1};
     wet.set(id, line);
   }
   line.points.push(...points);
-  show(line);
+  show(line, !!end);
   if ( end ) line.timer = setTimeout(() => dry(id), 5000);
 }

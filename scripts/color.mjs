@@ -1,8 +1,10 @@
 /**
- * Color and thickness: a palette button in Foundry's toolbar, and the swatches and slider it opens.
+ * Brush, color and thickness: a palette button in Foundry's toolbar, and the panel it opens.
  * Everyone has their own.
  */
 import {ID} from "./common.mjs";
+import {brushSample} from "./brush.mjs";
+import {BRUSHES} from "./strokes.mjs";
 
 const TOOL = `${ID}-color`;
 
@@ -25,6 +27,12 @@ export function inkColor() {
   return /^#[0-9a-f]{6}$/i.test(chosen) ? chosen : game.user.color.css;
 }
 
+/** Which brush the Paintbrush paints with. */
+export function inkBrush() {
+  const chosen = game.settings.get(ID, "brush");
+  return Object.hasOwn(BRUSHES, chosen) ? chosen : "dry";
+}
+
 /** The slider runs from a quarter of the usual thickness to four times it, with the usual in the middle. */
 const REACH = 2;
 
@@ -40,6 +48,7 @@ export function showColor() {
 
 export function registerColor() {
   game.settings.register(ID, "color", {scope: "user", config: false, type: String, default: "", onChange: showColor});
+  game.settings.register(ID, "brush", {scope: "user", config: false, type: String, default: "dry"});
   game.settings.register(ID, "thickness", {scope: "user", config: false, type: Number, default: 0});
   // Linked from here rather than module.json, which Foundry only reads again when it restarts
   const link = document.createElement("link");
@@ -63,7 +72,7 @@ export function colorButton(tools) {
   return {
     name: TOOL,
     order: Math.max(0, ...Object.values(tools).map(t => t.order ?? 0)) + 1,
-    title: "Drawing Color and Thickness",
+    title: "Brush, Color and Thickness",
     icon: "fa-solid fa-palette",
     button: true,
     onChange: toggle
@@ -111,6 +120,34 @@ function swatch(name, color, chosen, onClick) {
   el.ariaPressed = String(chosen);
   el.addEventListener("click", onClick);
   return el;
+}
+
+/** The brushes, each shown as a stroke of its own in your color. */
+function brushes() {
+  const el = document.createElement("div");
+  el.className = "brushes";
+  for ( const [name, {title}] of Object.entries(BRUSHES) ) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "brush";
+    b.dataset.brush = name;
+    b.ariaPressed = String(name === inkBrush());
+    const label = document.createElement("span");
+    label.textContent = title;
+    b.append(brushSample(name, inkColor(), 104, 40), label);
+    b.addEventListener("click", () => chooseBrush(name));
+    el.append(b);
+  }
+  return el;
+}
+
+/** The panel stays open, so a color can follow. In drawing mode the Paintbrush comes to hand. */
+async function chooseBrush(name) {
+  for ( const b of panel?.querySelectorAll(".brush") ?? [] ) b.ariaPressed = String(b.dataset.brush === name);
+  await game.settings.set(ID, "brush", name);
+  if ( (ui.controls.control?.name === ID) && (ui.controls.tool?.name !== "paintbrush") ) {
+    await ui.controls.activate({control: ID, tool: "paintbrush"});
+  }
 }
 
 /** Any other color, from the computer's own color picker. */
@@ -164,6 +201,7 @@ function toggle() {
     anyColor(inkColor(), !!chosen && !known.includes(chosen))
   );
   const swatches = [...panel.children];
+  panel.prepend(brushes());
   panel.append(slider());
   // The names open away from the other row, and the button's own name makes way for the swatches
   swatches.forEach((el, i) => el.dataset.tooltipDirection = i < 6 ? "UP" : "DOWN");

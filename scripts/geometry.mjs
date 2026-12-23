@@ -9,8 +9,11 @@ const CRUMB = 1;
 /** Steadying walks the line in steps this long, in screen pixels. */
 const STEP = 2;
 
-/** How far a shake is spread out, in screen pixels: higher is smoother, but small handwriting starts to round off. */
-const SOFTNESS = 7;
+/**
+ * How many steps to each side a point is averaged over: higher is smoother, but the line trails further behind the
+ * mouse, because a point is only laid once all of its neighbours are known.
+ */
+const REACH = 11;
 
 /** The line walked in even steps, so slow and fast stretches of the hand count the same. */
 export function evenly(points, step) {
@@ -35,43 +38,62 @@ export function evenly(points, step) {
   return out;
 }
 
+/**
+ * The averaging weights for every reach. They are shaped so that a curve comes through at its own size: a plain average
+ * would shrink it, and small handwriting would come out short.
+ */
+const WEIGHTS = Array.from({length: REACH + 1}, (_, r) => {
+  const bell = Array.from({length: r + 1}, (_, k) => (1 - ((k / (r + 1)) ** 2)) ** 2);
+  const sum = power => bell.reduce((t, w, k) => t + (w * (k ** power)), 0);
+  const c = r ? sum(2) / sum(4) : 0;
+  const weights = bell.map((w, k) => w * (1 - (c * k * k)));
+  const total = weights.reduce((t, w, k) => t + (k ? 2 * w : w), 0);
+  return weights.map(w => w / total);
+});
+
 /** Each point of an evenly walked line becomes a soft average of its neighbours; both ends stay put. */
 function soften(line) {
   const n = line.length / 2;
-  const reach = Math.ceil((SOFTNESS * 2.5) / STEP);
-  const weights = Array.from({length: reach + 1}, (_, k) => Math.exp(-((k * STEP) ** 2) / (2 * (SOFTNESS ** 2))));
   const out = new Array(line.length);
   for ( let i = 0; i < n; i++ ) {
-    const r = Math.min(reach, i, n - 1 - i);
-    let sx = line[2 * i];
-    let sy = line[(2 * i) + 1];
-    let sum = 1;
+    const r = Math.min(REACH, i, n - 1 - i);
+    const weights = WEIGHTS[r];
+    let x = weights[0] * line[2 * i];
+    let y = weights[0] * line[(2 * i) + 1];
     for ( let k = 1; k <= r; k++ ) {
-      const w = weights[k];
-      sx += w * (line[2 * (i - k)] + line[2 * (i + k)]);
-      sy += w * (line[(2 * (i - k)) + 1] + line[(2 * (i + k)) + 1]);
-      sum += 2 * w;
+      x += weights[k] * (line[2 * (i - k)] + line[2 * (i + k)]);
+      y += weights[k] * (line[(2 * (i - k)) + 1] + line[(2 * (i + k)) + 1]);
     }
-    out[2 * i] = sx / sum;
-    out[(2 * i) + 1] = sy / sum;
+    out[2 * i] = x;
+    out[(2 * i) + 1] = y;
   }
   return out;
 }
 
+const tenth = v => Math.round(v * 10) / 10;
+
 /**
  * Take the hand's small shakes out of a line. Both ends stay exactly where they were drawn.
- * Softening alone also shrinks curves, so small handwriting comes out short: what it took away is softened too and put
- * back, which returns the curves and leaves the shakes out.
  * @param {number[]} points
  * @param {number} pixel   One screen pixel, in scene units, when the line was drawn: the shake is the hand's, so it is
  *                         measured on the screen, not on the map
+ * @returns {{line: number[], laid: number}}   The line, and how many of its numbers can never change however the line
+ *                         goes on. While drawing, only those are shown, so what is on the map stays where it landed.
  */
 export function steady(points, pixel = 1) {
-  if ( points.length < 6 ) return points.slice();
-  const line = evenly(points, STEP * pixel);
-  const soft = soften(line);
-  const lost = soften(line.map((v, i) => v - soft[i]));
-  return soft.map((v, i) => v + lost[i]);
+  const walked = evenly(points, STEP * pixel);
+  const soft = soften(walked);
+  const last = (walked.length / 2) - 1;
+  // The last point is the odd bit left over after the even steps, so nothing may lean on it yet
+  const settled = Math.max(0, Math.min(Math.floor((last - 1) / 2), REACH), last - 1 - REACH);
+  const line = [];
+  let laid = 0;
+  for ( let i = 0; i <= last; i += 2 ) {
+    line.push(tenth(soft[2 * i]), tenth(soft[(2 * i) + 1]));
+    if ( i <= settled ) laid = line.length;
+  }
+  if ( last % 2 ) line.push(tenth(soft.at(-2)), tenth(soft.at(-1)));
+  return {line, laid};
 }
 
 /** Drop the points that don't change the line's shape by more than the tolerance (Douglas-Peucker). */
@@ -250,54 +272,3 @@ export function cut(lines, {ax, ay, bx, by, r}) {
 
 /** A dot is saved as a line this long, in scene units. */
 export const DOT = 1.2;
-
-/** How many brush stamps fit in the brush's own width: more for a wide brush, or its bristles show as dots. */
-const STAMPS = 20;
-const MOST_STAMPS = 80;
-
-/** The brush starts to lift this many brush widths before the end of the stroke. */
-const LIFT = 4;
-
-/**
- * Where the brush's picture is stamped along a stroke. It lands narrow, swells to its full width, and lifts off at the
- * end: narrower, and drier.
- * @param {number[]} line
- * @param {number} width
- * @param {number} [pixel]   While drawing: one screen pixel in scene units
- * @returns {{stamps: {x: number, y: number, size: number, angle: number, alpha: number}[], sure: number}}
- *   `sure` is how many stamps can no longer change however the stroke goes on
- */
-export function brushStamps(line, width, pixel = 1) {
-  // A click: the brush pressed down and turned on the spot, for a round dab
-  if ( (line.length === 4) && (length(line) < DOT * 1.1) ) {
-    const stamps = Array.from({length: 9}, (_, i) => ({x: line[0], y: line[1], angle: i * Math.PI / 9, size: width, alpha: 0.55}));
-    return {stamps, sure: 0};
-  }
-  const dense = Math.min(MOST_STAMPS, Math.max(STAMPS, Math.round(width / 2)));
-  const step = width / dense;
-  const at = evenly(line, step);
-  // The last point is the odd bit left over after the even steps
-  const n = Math.max(1, (at.length / 2) - 1);
-  const whole = n * step;
-  const lift = Math.min(LIFT * width, whole * 0.45);
-  const look = Math.round(dense * 0.3);
-  const stamps = [];
-  for ( let i = 0; i < n; i++ ) {
-    const a = Math.max(0, i - look);
-    const b = Math.min(n, i + look);
-    const along = i * step;
-    const landing = Math.min(1, 0.35 + (0.65 * (along / width)));
-    const lifting = lift ? Math.min(1, (whole - along) / lift) : 1;
-    stamps.push({
-      x: at[2 * i],
-      y: at[(2 * i) + 1],
-      angle: Math.atan2(at[(2 * b) + 1] - at[(2 * a) + 1], at[2 * b] - at[2 * a]),
-      size: width * landing * (0.45 + (0.55 * lifting)),
-      // Closer stamps are each fainter, so the paint builds up just as thick
-      alpha: 1 - ((1 - (0.55 * (0.12 + (0.88 * lifting)))) ** (STAMPS / dense))
-    });
-  }
-  // The steadying still moves the last stretch, twice its reach back from the mouse
-  const unsettled = Math.max(LIFT * width, SOFTNESS * 5 * pixel) + (look * step) + (2 * STEP * pixel);
-  return {stamps, sure: Math.max(0, Math.min(n, Math.floor((whole - unsettled) / step)))};
-}
