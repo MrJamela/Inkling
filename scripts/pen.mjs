@@ -107,7 +107,7 @@ export class Pen {
       if ( !saved ) dry(this.id);
     } catch(error) {
       dry(this.id);
-      ui.notifications.error("My Quickdraw: that line couldn't be saved.");
+      ui.notifications.error("Inkling: that line couldn't be saved.");
       console.error(error);
     }
   }

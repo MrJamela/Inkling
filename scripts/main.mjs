@@ -1,5 +1,5 @@
 /**
- * My Quickdraw: hold a key and move the mouse to draw on the map; hold another to paint, another to rub out.
+ * Inkling: hold a key and move the mouse to draw on the map; hold another to paint, another to rub out.
  * Lines are ordinary Foundry drawings, so they stay with the scene (and survive this module being switched off).
  */
 import {ID, SOCKET, isOurs, trackMouse} from "./common.mjs";

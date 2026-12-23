@@ -201,7 +201,7 @@ export class Eraser {
     try {
       await saving;
     } catch(error) {
-      ui.notifications.error("My Quickdraw: that erasing couldn't be saved.");
+      ui.notifications.error("Inkling: that erasing couldn't be saved.");
       console.error(error);
     }
     forget(this.id);
