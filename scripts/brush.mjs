@@ -18,7 +18,7 @@ let rubber = null;
 /** The brush seen end on: a scatter of bristles, a little random but always the same. */
 function bristlePicture() {
   if ( bristles?.valid && bristles.baseTexture ) return bristles;
-  const size = 128;
+  const size = 256;
   const c = document.createElement("canvas");
   c.width = c.height = size;
   const x = c.getContext("2d");
@@ -28,7 +28,7 @@ function bristlePicture() {
   for ( let i = 0; i < 90; i++ ) {
     const a = random() * Math.PI * 2;
     const d = Math.sqrt(random());
-    const r = 1.4 + (random() * 5);
+    const r = size * (0.011 + (random() * 0.039));
     x.globalAlpha = Math.min(1, 0.25 + (random() * 0.75 * (1 - ((0.85 * d) ** 3))));
     x.beginPath();
     x.arc((size / 2) + (Math.cos(a) * d * size * 0.16), (size / 2) + (Math.sin(a) * d * size * 0.45), r, 0, Math.PI * 2);
@@ -254,6 +254,8 @@ export function anyPaintLeft(document, steps) {
     const t = l ? Math.clamp((((x - ax) * dx) + ((y - ay) * dy)) / l, 0, 1) : 0;
     return Math.hypot(x - ax - (t * dx), y - ay - (t * dy)) < r * 0.95;
   });
-  return stamps.some((m, i) => (i % 3 === 0) && [-0.4, -0.2, 0, 0.2, 0.4].some(k =>
+  // Every sixth of the brush's width is close enough to look
+  const every = Math.max(1, Math.round(document.strokeWidth / 6 / (Math.hypot(stamps[1]?.x - stamps[0].x, stamps[1]?.y - stamps[0].y) || 1)));
+  return stamps.some((m, i) => (i % every === 0) && [-0.4, -0.2, 0, 0.2, 0.4].some(k =>
     !under(m.x - (Math.sin(m.angle) * m.size * k), m.y + (Math.cos(m.angle) * m.size * k))));
 }

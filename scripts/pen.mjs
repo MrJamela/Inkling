@@ -1,6 +1,6 @@
 import {ID, SEND_EVERY, mayDraw, mouse, overlay, paint, positions, send, toScene} from "./common.mjs";
 import {WetPaint} from "./brush.mjs";
-import {inkColor} from "./color.mjs";
+import {inkColor, inkThickness} from "./color.mjs";
 import {box, length, simplify, steady} from "./geometry.mjs";
 
 /** How far the mouse moves before the next point is taken, in screen pixels. */
@@ -9,9 +9,9 @@ const SPACING = 2;
 /** Lines being drawn right now, by anyone, that aren't saved yet: id → {graphics, points, user, ...} */
 const wet = new Map();
 
-/** The same thickness against the grid on every map: the pen a tenth of a square, the brush four tenths. */
+/** The same thickness against the grid on every map. Usually the pen is a tenth of a square, the brush four tenths. */
 function thickness(brush) {
-  return Math.max(4, Math.round(canvas.dimensions.size * (brush ? 0.4 : 0.1)));
+  return Math.max(2, Math.round(canvas.dimensions.size * (brush ? 0.4 : 0.1) * inkThickness()));
 }
 
 function show(line) {

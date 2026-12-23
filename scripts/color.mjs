@@ -1,4 +1,7 @@
-/** The color selector: a palette button in Foundry's toolbar, and the swatches it opens. Everyone has their own color. */
+/**
+ * Color and thickness: a palette button in Foundry's toolbar, and the swatches and slider it opens.
+ * Everyone has their own.
+ */
 import {ID} from "./common.mjs";
 
 const TOOL = `${ID}-color`;
@@ -22,6 +25,14 @@ export function inkColor() {
   return /^#[0-9a-f]{6}$/i.test(chosen) ? chosen : game.user.color.css;
 }
 
+/** The slider runs from a quarter of the usual thickness to four times it, with the usual in the middle. */
+const REACH = 2;
+
+/** How many times the usual thickness the pen and the brush draw with. */
+export function inkThickness() {
+  return 2 ** Math.clamp(Number(game.settings.get(ID, "thickness")) || 0, -REACH, REACH);
+}
+
 /** The dot on the toolbar button. */
 export function showColor() {
   document.documentElement.style.setProperty(`--${ID}-color`, inkColor());
@@ -29,6 +40,7 @@ export function showColor() {
 
 export function registerColor() {
   game.settings.register(ID, "color", {scope: "user", config: false, type: String, default: "", onChange: showColor});
+  game.settings.register(ID, "thickness", {scope: "user", config: false, type: Number, default: 0});
   // Linked from here rather than module.json, which Foundry only reads again when it restarts
   const link = document.createElement("link");
   link.rel = "stylesheet";
@@ -45,7 +57,7 @@ export function addButton(controls) {
     tools[TOOL] = {
       name: TOOL,
       order: Math.max(0, ...Object.values(tools).map(t => t.order ?? 0)) + 1,
-      title: "Drawing Color",
+      title: "Drawing Color and Thickness",
       icon: "fa-solid fa-palette",
       button: true,
       onChange: toggle
@@ -115,6 +127,22 @@ function anyColor(color, chosen) {
   return el;
 }
 
+/** Thin to thick. The panel stays open while you slide. */
+function slider() {
+  const el = document.createElement("div");
+  el.className = "thickness";
+  const input = document.createElement("input");
+  Object.assign(input, {type: "range", min: -REACH, max: REACH, step: 0.25, ariaLabel: "Thickness"});
+  input.value = game.settings.get(ID, "thickness");
+  input.addEventListener("change", () => {
+    game.settings.set(ID, "thickness", Number(input.value));
+    // Let go of the slider, so the drawing keys go to the map
+    input.blur();
+  });
+  el.append(input);
+  return el;
+}
+
 function toggle() {
   if ( panel ) return closeColors();
   const anchor = button()?.getBoundingClientRect();
@@ -130,8 +158,10 @@ function toggle() {
     ...Object.entries(COLORS).map(([name, color]) => swatch(name, color, chosen === color, () => choose(color))),
     anyColor(inkColor(), !!chosen && !known.includes(chosen))
   );
+  const swatches = [...panel.children];
+  panel.append(slider());
   // The names open away from the other row, and the button's own name makes way for the swatches
-  [...panel.children].forEach((el, i) => el.dataset.tooltipDirection = i < 6 ? "UP" : "DOWN");
+  swatches.forEach((el, i) => el.dataset.tooltipDirection = i < 6 ? "UP" : "DOWN");
   game.tooltip.deactivate();
   document.body.append(panel);
   // Beside the button, level with its middle, and never off the screen

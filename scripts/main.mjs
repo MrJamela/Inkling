@@ -16,6 +16,7 @@ function pickUp(Tool) {
   tool = Tool.start();
   // The mouse button was already down: drop whatever Foundry began with it (its selection box, a token being dragged)
   if ( tool ) canvas.currentMouseManager?.cancel();
+  closeColors();
   return true;
 }
 

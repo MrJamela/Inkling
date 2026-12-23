@@ -248,8 +248,9 @@ export function cut(lines, {ax, ay, bx, by, r}) {
 
 /* -------------------------------------------- */
 
-/** Brush stamps sit this close together, as a part of the brush's width. */
-const STAMP = 1 / 20;
+/** How many brush stamps fit in the brush's own width: more for a wide brush, or its bristles show as dots. */
+const STAMPS = 20;
+const MOST_STAMPS = 80;
 
 /** The brush starts to lift this many brush widths before the end of the stroke. */
 const LIFT = 4;
@@ -264,13 +265,14 @@ const LIFT = 4;
  *   `sure` is how many stamps can no longer change however the stroke goes on
  */
 export function brushStamps(line, width, pixel = 1) {
-  const step = width * STAMP;
+  const dense = Math.min(MOST_STAMPS, Math.max(STAMPS, Math.round(width / 2)));
+  const step = width / dense;
   const at = evenly(line, step);
   // The last point is the odd bit left over after the even steps
   const n = Math.max(1, (at.length / 2) - 1);
   const whole = n * step;
   const lift = Math.min(LIFT * width, whole * 0.45);
-  const look = 6;
+  const look = Math.round(dense * 0.3);
   const stamps = [];
   for ( let i = 0; i < n; i++ ) {
     const a = Math.max(0, i - look);
@@ -283,7 +285,8 @@ export function brushStamps(line, width, pixel = 1) {
       y: at[(2 * i) + 1],
       angle: Math.atan2(at[(2 * b) + 1] - at[(2 * a) + 1], at[2 * b] - at[2 * a]),
       size: width * landing * (0.45 + (0.55 * lifting)),
-      alpha: 0.55 * (0.12 + (0.88 * lifting))
+      // Closer stamps are each fainter, so the paint builds up just as thick
+      alpha: 1 - ((1 - (0.55 * (0.12 + (0.88 * lifting)))) ** (STAMPS / dense))
     });
   }
   // The steadying still moves the last stretch, twice its reach back from the mouse
