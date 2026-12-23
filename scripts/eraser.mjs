@@ -1,10 +1,14 @@
 import {anyPaintLeft, isBrush, paintBrush, rubBrush, rubSteps, savedRubs} from "./brush.mjs";
 import {ID, SEND_EVERY, isOurs, localPoints, mayDraw, mouse, overlay, paint, positions, scenePoints, send, toScene}
   from "./common.mjs";
+import {inkThickness} from "./color.mjs";
 import {cut, length, simplify} from "./geometry.mjs";
 import {placed} from "./pen.mjs";
 
-/** The eraser's radius on the screen, in pixels: zoom in for finer work, like a paint program. */
+/**
+ * The eraser's usual radius on the screen, in pixels: zoom in for finer work, like a paint program.
+ * The thickness slider makes it smaller or bigger, along with the pen and the brush.
+ */
 const RADIUS = 14;
 
 /** Everyone's erasing that isn't saved yet: id → {user, scene, level, path: [{ax, ay, bx, by, r}]} */
@@ -159,7 +163,7 @@ export class Eraser {
   }
 
   #to({x, y}) {
-    const r = RADIUS / canvas.stage.scale.x;
+    const r = (RADIUS * inkThickness()) / canvas.stage.scale.x;
     const from = this.at ?? {x, y};
     const step = {ax: from.x, ay: from.y, bx: x, by: y, r};
     this.at = {x, y};

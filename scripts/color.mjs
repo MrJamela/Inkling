@@ -28,7 +28,7 @@ export function inkColor() {
 /** The slider runs from a quarter of the usual thickness to four times it, with the usual in the middle. */
 const REACH = 2;
 
-/** How many times the usual thickness the pen and the brush draw with. */
+/** How many times the usual thickness the pen and the brush draw with, and the eraser rubs with. */
 export function inkThickness() {
   return 2 ** Math.clamp(Number(game.settings.get(ID, "thickness")) || 0, -REACH, REACH);
 }

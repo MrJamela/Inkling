@@ -2,7 +2,7 @@
   "id": "my-quickdraw",
   "title": "My Quickdraw",
   "description": "Hold V and move the mouse to draw on the map, or H to paint with a brush. Hold G to rub out. Shift+G clears all. The palette button in the toolbar picks the color and thickness. Lines stay with the scene until they are rubbed out. The keys can be changed in Configure Controls.",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "authors": [{ "name": "MrJamela" }],
   "compatibility": { "minimum": "14", "verified": "14.371" },
   "socket": true,
