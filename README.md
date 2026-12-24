@@ -12,7 +12,7 @@ Click the **pen-nib button** in the toolbar on the left, then press and drag on 
 - **Pen:** a clean, even line.
 - **Paintbrush:** six brushes: Soft Round, Ink, Dry Brush, Chalk, Watercolor and Marker.
 - **Eraser:** rubs out only the part you drag over, paint included.
-- **Palette:** pick the brush, the color and the thickness. The thickness counts for the eraser too.
+- **Palette:** pick the brush, the color, the thickness and how see-through it is. The thickness counts for the eraser too.
 
 Click any other button in the left column to stop drawing.
 

@@ -1,5 +1,5 @@
 /**
- * Brush, color and thickness: a palette button in Foundry's toolbar, and the panel it opens.
+ * Brush, color, thickness and transparency: a palette button in Foundry's toolbar, and the panel it opens.
  * Everyone has their own.
  */
 import {ID} from "./common.mjs";
@@ -41,6 +41,14 @@ export function inkThickness() {
   return 2 ** Math.clamp(Number(game.settings.get(ID, "thickness")) || 0, -REACH, REACH);
 }
 
+/** The faintest the transparency slider goes: any less and a line can't be found again. */
+const FAINTEST = 0.1;
+
+/** How solid the pen and the brush draw, from FAINTEST to 1. The eraser always rubs all the way. */
+export function inkOpacity() {
+  return Math.clamp(Number(game.settings.get(ID, "opacity")) || 1, FAINTEST, 1);
+}
+
 /** The dot on the toolbar button. */
 export function showColor() {
   document.documentElement.style.setProperty(`--${ID}-color`, inkColor());
@@ -50,6 +58,7 @@ export function registerColor() {
   game.settings.register(ID, "color", {scope: "user", config: false, type: String, default: "", onChange: showColor});
   game.settings.register(ID, "brush", {scope: "user", config: false, type: String, default: "dry"});
   game.settings.register(ID, "thickness", {scope: "user", config: false, type: Number, default: 0});
+  game.settings.register(ID, "opacity", {scope: "user", config: false, type: Number, default: 1});
   // Linked from here rather than module.json, which Foundry only reads again when it restarts
   const link = document.createElement("link");
   link.rel = "stylesheet";
@@ -72,7 +81,7 @@ export function colorButton(tools) {
   return {
     name: TOOL,
     order: Math.max(0, ...Object.values(tools).map(t => t.order ?? 0)) + 1,
-    title: "Brush, Color and Thickness",
+    title: "Brush, Color, Thickness and Transparency",
     icon: "fa-solid fa-palette",
     button: true,
     onChange: toggle
@@ -169,15 +178,15 @@ function anyColor(color, chosen) {
   return el;
 }
 
-/** Thin to thick. The panel stays open while you slide. */
-function slider() {
+/** Thin to thick, or see-through to solid. The panel stays open while you slide. */
+function slider(setting, label, value, range) {
   const el = document.createElement("div");
-  el.className = "thickness";
+  el.className = `slider ${label.toLowerCase()}`;
   const input = document.createElement("input");
-  Object.assign(input, {type: "range", min: -REACH, max: REACH, step: 0.25, ariaLabel: "Thickness"});
-  input.value = game.settings.get(ID, "thickness");
+  Object.assign(input, {type: "range", ...range, ariaLabel: label});
+  input.value = value;
   input.addEventListener("change", () => {
-    game.settings.set(ID, "thickness", Number(input.value));
+    game.settings.set(ID, setting, Number(input.value));
     // Let go of the slider, so the drawing keys go to the map
     input.blur();
   });
@@ -202,7 +211,11 @@ function toggle() {
   );
   const swatches = [...panel.children];
   panel.prepend(brushes());
-  panel.append(slider());
+  panel.style.setProperty("--ink", inkColor());
+  panel.append(
+    slider("thickness", "Thickness", game.settings.get(ID, "thickness"), {min: -REACH, max: REACH, step: 0.25}),
+    slider("opacity", "Transparency", inkOpacity(), {min: FAINTEST, max: 1, step: 0.05})
+  );
   // The names open away from the other row, and the button's own name makes way for the swatches
   swatches.forEach((el, i) => el.dataset.tooltipDirection = i < 6 ? "UP" : "DOWN");
   game.tooltip.deactivate();

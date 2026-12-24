@@ -335,6 +335,8 @@ export function paintBrush(drawing, wetSteps = []) {
   shape.clear();
   paints.get(drawing)?.destroy();
   const paint = shape.addChild(new Paint({brush, color: String(document.strokeColor), id: line, from}));
+  // The tiles don't overlap, so the stroke stays even
+  paint.alpha = document.strokeAlpha;
   paints.set(drawing, paint);
   paint.stroke(ownPoints(document), {width: document.strokeWidth, tail});
   for ( const step of rubSteps(savedRubs(document)) ) paint.rub(step);

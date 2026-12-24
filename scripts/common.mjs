@@ -64,6 +64,24 @@ export function mayDraw() {
 /*  Painting                                    */
 /* -------------------------------------------- */
 
+/**
+ * Make a whole graphic see-through at once, so a line stays even where it crosses itself or its pieces overlap.
+ * A solid one is left alone: this costs a picture of its own every frame.
+ */
+export function seeThrough(graphics, opacity = 1) {
+  if ( opacity >= 1 ) {
+    if ( graphics.filters ) graphics.filters = null;
+    return;
+  }
+  const filter = graphics.filters?.[0] ?? new PIXI.AlphaFilter();
+  const {renderer} = canvas.app;
+  filter.alpha = opacity;
+  // As sharp and as smooth at the edges as a solid line
+  filter.resolution = renderer.resolution;
+  filter.multisample = renderer.multisample;
+  graphics.filters ??= [filter];
+}
+
 /** Paint lines with round ends and round corners, like a felt pen. */
 export function paint(graphics, lines, {width, color}) {
   graphics.clear();

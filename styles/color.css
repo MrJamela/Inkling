@@ -127,13 +127,14 @@
   cursor: pointer;
 }
 
-/* Thickness: a wedge from thin to thick, with a notch at the usual size */
-#my-quickdraw-colors .thickness {
+/* The two sliders */
+#my-quickdraw-colors .slider {
   grid-column: 1 / -1;
   position: relative;
   height: 28px;
   margin-top: 2px;
 }
+/* Thickness: a wedge from thin to thick, with a notch at the usual size */
 #my-quickdraw-colors .thickness::before {
   content: "";
   position: absolute;
@@ -150,7 +151,7 @@
   width: 2px;
   background: #2b2a30;
 }
-#my-quickdraw-colors .thickness input {
+#my-quickdraw-colors .slider input {
   all: unset;
   appearance: none;
   position: absolute;
@@ -160,13 +161,13 @@
   height: 100%;
   cursor: pointer;
 }
-#my-quickdraw-colors .thickness input::-webkit-slider-runnable-track {
+#my-quickdraw-colors .slider input::-webkit-slider-runnable-track {
   height: 28px;
   background: none;
   border: none;
   box-shadow: none;
 }
-#my-quickdraw-colors .thickness input::-webkit-slider-thumb {
+#my-quickdraw-colors .slider input::-webkit-slider-thumb {
   appearance: none;
   width: 14px;
   height: 28px;
@@ -176,11 +177,11 @@
   background: #fff;
   box-shadow: none;
 }
-#my-quickdraw-colors .thickness input::-moz-range-track {
+#my-quickdraw-colors .slider input::-moz-range-track {
   height: 28px;
   background: none;
 }
-#my-quickdraw-colors .thickness input::-moz-range-thumb {
+#my-quickdraw-colors .slider input::-moz-range-thumb {
   box-sizing: border-box;
   width: 14px;
   height: 28px;
@@ -188,9 +189,19 @@
   border-radius: 7px;
   background: #fff;
 }
-#my-quickdraw-colors .thickness input:focus-visible {
+#my-quickdraw-colors .slider input:focus-visible {
   outline: 2px solid #ffd54a;
   outline-offset: 2px;
+}
+/* Transparency: your color, from nearly gone to solid, over the checks that mean see-through in any paint program */
+#my-quickdraw-colors .transparency::before {
+  content: "";
+  position: absolute;
+  inset: 5px 0;
+  border-radius: 4px;
+  background:
+    linear-gradient(to right, transparent, var(--ink)),
+    repeating-conic-gradient(#7d7a86 0% 25%, #c9c6d1 0% 50%) 0 0 / 12px 12px;
 }
 
 /* Drawing mode: the ring takes the place of the arrow over the map */

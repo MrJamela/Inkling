@@ -1,6 +1,6 @@
-import {ID, SEND_EVERY, mayDraw, mouse, overlay, paint, paintPressed, positions, send, toScene} from "./common.mjs";
+import {ID, SEND_EVERY, mayDraw, mouse, overlay, paint, paintPressed, positions, seeThrough, send, toScene} from "./common.mjs";
 import {Paint} from "./brush.mjs";
-import {inkBrush, inkColor, inkThickness} from "./color.mjs";
+import {inkBrush, inkColor, inkOpacity, inkThickness} from "./color.mjs";
 import {DOT, box, length, simplify, start, steady} from "./geometry.mjs";
 import {BRUSHES, brushLook} from "./strokes.mjs";
 
@@ -27,6 +27,8 @@ function show(line, done = false) {
   if ( line.points.length < 4 ) return;
   if ( !line.graphics || line.graphics.destroyed ) {
     line.graphics = overlay().addChild(line.brush ? new Paint(line) : new PIXI.Graphics());
+    if ( line.brush ) line.graphics.alpha = line.opacity;
+    else seeThrough(line.graphics, line.opacity);
   }
   const {line: whole, laid} = steady(line.points, line.pixel);
   const shown = start(whole, laid);
@@ -82,7 +84,7 @@ export class Pen {
     this.id = foundry.utils.randomID();
     const {brush} = this.constructor;
     this.line = {id: this.id, user: game.user.id, points: [], brush, width: thickness(brush), color: inkColor(),
-      pixel: 1 / canvas.stage.scale.x};
+      opacity: inkOpacity(), pixel: 1 / canvas.stage.scale.x};
     this.sent = 0;
     wet.set(this.id, this.line);
     if ( mouse.overMap ) this.#add({...toScene(mouse.x, mouse.y), press: mouse.press});
@@ -114,10 +116,10 @@ export class Pen {
   #send(end=false) {
     clearTimeout(this.timer);
     this.timer = null;
-    const {points, brush, width, color, pixel} = this.line;
+    const {points, brush, width, color, opacity, pixel} = this.line;
     // A lone first point may still be pressed harder
     if ( !end && (points.length < 4) ) return;
-    send("draw", {scene: this.scene.id, level: this.level, id: this.id, brush, width, color, pixel, from: this.sent,
+    send("draw", {scene: this.scene.id, level: this.level, id: this.id, brush, width, color, opacity, pixel, from: this.sent,
       points: points.slice(this.sent), press: points.press?.slice(this.sent / 2) ?? null, end});
     this.sent = points.length;
   }
@@ -137,7 +139,7 @@ export class Pen {
     }
     show(this.line, true);
     this.#send(true);
-    const {points, brush, width, color, pixel} = this.line;
+    const {points, brush, width, color, opacity, pixel} = this.line;
     if ( points.length < 4 ) return dry(this.id);
     const {line: whole, laid} = steady(points, pixel);
     // Paint is saved point for point, so that it comes back exactly as it was laid
@@ -149,7 +151,7 @@ export class Pen {
     const data = {
       ...place,
       author: game.user.id,
-      strokeWidth: width, strokeColor: color, strokeAlpha: 1,
+      strokeWidth: width, strokeColor: color, strokeAlpha: opacity,
       fillType: CONST.DRAWING_FILL_TYPES.NONE,
       bezierFactor: 0,
       interface: true,
@@ -195,7 +197,7 @@ export function placed(line) {
 /* -------------------------------------------- */
 
 /** Someone else is drawing. */
-export function onDraw({user, scene, level, id, brush, width, color, pixel, from, points, press, end}) {
+export function onDraw({user, scene, level, id, brush, width, color, opacity, pixel, from, points, press, end}) {
   if ( scene !== canvas.scene?.id ) return;
   if ( level && (level !== canvas.level?.id) ) return;
   if ( !Array.isArray(points) || !points.every(Number.isFinite) ) return;
@@ -203,7 +205,8 @@ export function onDraw({user, scene, level, id, brush, width, color, pixel, from
   if ( !line ) {
     // Arrived halfway through someone's stroke, or after it was saved: wait for the saved line instead
     if ( from !== 0 ) return;
-    line = {id, user, points: [], brush: brush ? (Object.hasOwn(BRUSHES, brush) ? brush : "dry") : null, width: Number(width) || 8, color, pixel: Number(pixel) || 1};
+    line = {id, user, points: [], brush: brush ? (Object.hasOwn(BRUSHES, brush) ? brush : "dry") : null, width: Number(width) || 8, color,
+      opacity: Math.clamp(Number(opacity) || 1, 0, 1), pixel: Number(pixel) || 1};
     wet.set(id, line);
   }
   const had = line.points.length / 2;

@@ -1,5 +1,6 @@
 import {anyPaintLeft, isBrush, paintBrush, rubBrush, rubSteps, savedRubs} from "./brush.mjs";
-import {ID, SEND_EVERY, isOurs, localPoints, mayDraw, mouse, ownPoints, paint, positions, scenePoints, send, toScene}
+import {ID, SEND_EVERY, isOurs, localPoints, mayDraw, mouse, ownPoints, paint, positions, scenePoints, seeThrough, send,
+  toScene}
   from "./common.mjs";
 import {inkThickness} from "./color.mjs";
 import {cut, length, simplify} from "./geometry.mjs";
@@ -83,6 +84,7 @@ export function paintSaved(drawing) {
     return paintBrush(drawing, wet);
   }
   const lines = left.get(document.id)?.map(l => localPoints(document, l)) ?? [ownPoints(document)];
+  seeThrough(shape, document.strokeAlpha);
   paint(shape, lines, {width: document.strokeWidth, color: document.strokeColor});
 }
 
